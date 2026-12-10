@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "seed": 42,
+  "scenarios_per_strategy": 240,
+  "average_discount_definition": "Equal-weight mean of each scenario's interval mean discount; CSV values are fractions from 0 to 1.",
+  "revenue_unit": "EGP",
+  "stock_and_waste_unit": "units",
+  "datasets": {
+    "published_original": {
+      "path": "data/published/synthetic_sales.csv",
+      "sha256": "2f4a21978bd9f4dd1e97475f9eb5a3baf55fb2b00d9443ef96b501e570304285"
+    },
+    "published_cairo_peaks": {
+      "path": "data/published/cairo_peaks/synthetic_sales.csv",
+      "sha256": "aa158f9fb8862ab0602a97b8f965481f15e86ddb18278cc59df3dd82dacc7e94"
+    }
+  }
+}

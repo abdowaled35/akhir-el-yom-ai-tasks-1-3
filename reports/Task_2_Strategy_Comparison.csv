@@ -1,0 +1,9 @@
+dataset,strategy,revenue,sold stock,waste,average discount
+published_original,fixed,313536.39,5306,1232,0.19879735
+published_original,linear,285056.17,5715,823,0.31194236
+published_original,nonlinear,303411.99,5604,934,0.25919537
+published_original,adaptive,280371.70,5741,797,0.33273396
+published_cairo_peaks,fixed,326426.17,5506,1032,0.19879735
+published_cairo_peaks,linear,296522.21,5868,670,0.30415568
+published_cairo_peaks,nonlinear,315803.99,5774,764,0.25336226
+published_cairo_peaks,adaptive,291385.96,5884,654,0.32461923
