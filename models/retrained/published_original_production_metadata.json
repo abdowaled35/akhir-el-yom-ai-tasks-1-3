@@ -1,9 +1,9 @@
 {
   "code_file": "demand_model.py",
-  "code_sha256": "cc02b583dc08a41b7eb7bcd8ee64e483f7fa0fc1da53a9860b13d743987591c3",
-  "created_utc": "2026-12-10T13:11:04Z",
-  "dataset_path": "data/published/synthetic_sales.csv",
+  "code_sha256": "61be6754cfa797a2fdfe2fb26fb4f15f360635a161380526446f157100ed8868",
+  "created_utc": "2026-12-10T14:41:37Z",
   "dataset_filename": "synthetic_sales.csv",
+  "dataset_path": "data/published/synthetic_sales.csv",
   "dataset_sha256": "2f4a21978bd9f4dd1e97475f9eb5a3baf55fb2b00d9443ef96b501e570304285",
   "dependency_versions": {
     "joblib": "1.6.0",

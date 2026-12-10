@@ -1605,9 +1605,15 @@ def create_approved_demand_artifact(
         }
         selected_pipelines[label] = training.model_pipeline
 
+    try:
+        recorded_dataset_path = source.relative_to(Path(__file__).resolve().parent).as_posix()
+    except ValueError:
+        recorded_dataset_path = source.as_posix()
+
     metadata = {
         "metadata_schema_version": MODEL_BUNDLE_SCHEMA_VERSION,
         "project": "Akhir El-Yom (آخر اليوم)", "synthetic_data": True,
+        "dataset_path": recorded_dataset_path,
         "dataset_filename": source.name, "dataset_sha256": _sha256_file(source),
         "test_size": DEFAULT_TEST_SIZE, "random_state": random_state,
         "training_scenario_membership_sha256": partitions[0],
