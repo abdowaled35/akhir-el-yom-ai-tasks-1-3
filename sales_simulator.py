@@ -9,12 +9,14 @@ import csv
 import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from random import Random
 from sys import float_info
 from tempfile import NamedTemporaryFile
+from typing import Callable
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -58,6 +60,7 @@ DISCOUNT_EFFECT = 0.50
 
 # Fixed uses the engine's default. Adaptive receives demand from each interval.
 PRICING_STRATEGIES = ("fixed", "linear", "nonlinear", "adaptive")
+B2_PRICING_STRATEGIES = (*PRICING_STRATEGIES, "ml_based")
 NONLINEAR_GAMMA = 2.0
 
 DATASET_COLUMNS = (
@@ -352,6 +355,19 @@ class IntervalSalesResult:
     waste: int
 
 
+@dataclass(frozen=True)
+class PricingSnapshot:
+    """Current listing state supplied to each B2 strategy's price function."""
+
+    scenario: Scenario
+    timestamp: datetime
+    remaining_time: float
+    stock: int
+    demand_level: str
+    last_published_price: float | None
+    portable_model: dict
+
+
 def _validate_customer_draws(customer_draws: tuple[float, ...] | list[float]) -> None:
     if not isinstance(customer_draws, (tuple, list)):
         raise ValueError("customer_draws must be a tuple or list of numbers.")
@@ -498,11 +514,18 @@ def simulate_strategy(
     demand_profile: list[IntervalDemand],
     purchase_draws: list[IntervalPurchaseDraws],
     *, historical_quotes: bool = False,
+    price_strategy: Callable[[PricingSnapshot], float] | None = None,
+    portable_model: dict | None = None,
 ) -> list[dict]:
     """Simulate one strategy from opening stock to sellout or expiry, using supplied profiles."""
     _validate_scenario_identity(scenario)
-    if not isinstance(strategy, str) or strategy not in PRICING_STRATEGIES:
-        raise ValueError("strategy must be fixed, linear, nonlinear, or adaptive.")
+    allowed = B2_PRICING_STRATEGIES if price_strategy is not None else PRICING_STRATEGIES
+    if not isinstance(strategy, str) or strategy not in allowed:
+        raise ValueError(f"strategy must be one of: {', '.join(allowed)}.")
+    if price_strategy is not None and (not callable(price_strategy) or portable_model is None):
+        raise ValueError("B2 price_strategy requires a callable and portable_model.")
+    if price_strategy is not None and historical_quotes:
+        raise ValueError("B2 strategies cannot use historical quotes.")
     if not isinstance(scenario.category, str) or scenario.category not in CATEGORY_RANGES:
         raise ValueError("category must be one of the configured scenario categories.")
     _validate_quantity("initial_stock", scenario.initial_stock)
@@ -510,7 +533,9 @@ def simulate_strategy(
     _validate_demand(scenario.initial_demand)
     interval_count = _listing_interval_count(scenario)
     stock = int(scenario.initial_stock)
-    validate_inputs(**_pricing_inputs(scenario, strategy, scenario.total_time, stock, scenario.initial_demand))
+    validation_strategy = "fixed" if strategy == "ml_based" else strategy
+    validate_inputs(**_pricing_inputs(scenario, validation_strategy, scenario.total_time, stock,
+                                      scenario.initial_demand))
     if scenario.base_price > float_info.max:
         raise ValueError("base_price exceeds the finite float range.")
     _validate_demand_profile(scenario, demand_profile, interval_count)
@@ -521,11 +546,29 @@ def simulate_strategy(
     for interval, purchases in zip(demand_profile, purchase_draws, strict=True):
         if stock == 0:
             break
-        inputs = _pricing_inputs(scenario, strategy, interval.remaining_time, stock, interval.demand)
-        if historical_quotes:
-            quote = historical_simulation_quote(inputs)
+        if price_strategy is not None:
+            snapshot = PricingSnapshot(scenario, interval.timestamp, interval.remaining_time, stock,
+                                       interval.demand, last_published_price, portable_model)
+            proposed_price = price_strategy(snapshot)
+            _validate_finite_number("current_price", proposed_price)
+            base = Decimal(str(scenario.base_price))
+            price_amount = Decimal(str(proposed_price))
+            if price_amount != price_amount.quantize(Decimal("0.01")):
+                raise ValueError(f"{strategy} returned a price outside whole piastres.")
+            lower = base * (1 - Decimal(str(scenario.max_discount)))
+            upper = base * (1 - Decimal(str(scenario.min_discount)))
+            if not lower <= price_amount <= upper:
+                raise ValueError(f"{strategy} returned a price outside merchant discount bounds.")
+            if last_published_price is not None and proposed_price > last_published_price:
+                raise ValueError(f"{strategy} increased the last published price.")
+            quote = {"available": True, "current_price": proposed_price,
+                     "discount": float((base - price_amount) / base)}
         else:
-            quote = calculate_price(**inputs, last_published_price=last_published_price)
+            inputs = _pricing_inputs(scenario, strategy, interval.remaining_time, stock, interval.demand)
+            if historical_quotes:
+                quote = historical_simulation_quote(inputs)
+            else:
+                quote = calculate_price(**inputs, last_published_price=last_published_price)
         if quote.get("available") is not True:
             raise RuntimeError(
                 f"Pricing engine returned unavailable for {scenario.scenario_id}, {strategy}, "
@@ -571,15 +614,22 @@ def simulate_strategy(
 
 
 def simulate_scenario(
-    scenario: Scenario, seed: int = 42, *, cairo_peaks: bool = False, historical_quotes: bool = False
+    scenario: Scenario, seed: int = 42, *, cairo_peaks: bool = False, historical_quotes: bool = False,
+    price_strategies: dict[str, Callable[[PricingSnapshot], float]] | None = None,
+    portable_model: dict | None = None,
 ) -> dict[str, list[dict]]:
     """Run each pricing strategy on the same customers, with its own opening inventory."""
     demand_profile = generate_demand_profile(scenario, seed, cairo_peaks=cairo_peaks)
     purchase_draws = generate_purchase_draws(scenario, demand_profile, seed)
+    strategies = PRICING_STRATEGIES if price_strategies is None else tuple(price_strategies)
+    if price_strategies is not None and strategies != B2_PRICING_STRATEGIES:
+        raise ValueError("B2 price_strategies must contain the four rules and ml_based in order.")
     return {
         strategy: simulate_strategy(scenario, strategy, demand_profile, purchase_draws,
-                                    historical_quotes=historical_quotes)
-        for strategy in PRICING_STRATEGIES
+                                    historical_quotes=historical_quotes,
+                                    price_strategy=None if price_strategies is None else price_strategies[strategy],
+                                    portable_model=portable_model)
+        for strategy in strategies
     }
 
 

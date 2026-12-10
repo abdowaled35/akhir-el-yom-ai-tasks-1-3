@@ -10,7 +10,8 @@ import pandas as pd
 from demand_model import load_dataset, validate_dataset
 from pricing_engine import calculate_price
 from sales_simulator import (
-    DEFAULT_DATASET_PATH, INTERVAL_MINUTES, NONLINEAR_GAMMA, PRICING_STRATEGIES, historical_simulation_quote,
+    B2_PRICING_STRATEGIES, DEFAULT_DATASET_PATH, INTERVAL_MINUTES, NONLINEAR_GAMMA,
+    PRICING_STRATEGIES, historical_simulation_quote,
 )
 
 
@@ -22,20 +23,32 @@ FIGURE_SPECS = (
     ("average_discount_comparison.png", "average_discount_pct",
      "Scenario-weighted average discount (%)", "Average discount", "{:,.2f}%"),
 )
-STRATEGY_COLORS = ("#4477AA", "#228833", "#EEAA33", "#AA3377")
+STRATEGY_COLORS = ("#4477AA", "#228833", "#EEAA33", "#AA3377", "#8833AA")
 
 
-def validate_comparison_dataset(frame: pd.DataFrame, *, historical_quotes: bool = False) -> None:
+def validate_comparison_dataset(
+    frame: pd.DataFrame, *, historical_quotes: bool = False,
+    expected_strategies: tuple[str, ...] = PRICING_STRATEGIES,
+) -> None:
     """Check complete paired paths, shared conditions, inventory and recorded prices."""
     if not isinstance(frame, pd.DataFrame):
         raise ValueError("frame must be a pandas DataFrame with the approved observation schema.")
-    validate_dataset(frame)
-    if set(frame["strategy"]) != set(PRICING_STRATEGIES):
-        raise ValueError("The dataset must contain exactly the four approved strategies.")
+    if expected_strategies not in (PRICING_STRATEGIES, B2_PRICING_STRATEGIES):
+        raise ValueError("expected_strategies must be the four rules or the five B2 strategies.")
+    if expected_strategies == B2_PRICING_STRATEGIES:
+        # The Task 3 training schema allows only the original four labels.
+        validate_dataset(frame.loc[frame["strategy"].isin(PRICING_STRATEGIES)].copy())
+        ml_rows = frame.loc[frame["strategy"].eq("ml_based")].copy()
+        ml_rows["strategy"] = "fixed"
+        validate_dataset(ml_rows)
+    else:
+        validate_dataset(frame)
+    if set(frame["strategy"]) != set(expected_strategies):
+        raise ValueError("The dataset must contain exactly the selected strategies.")
     groups = frame.groupby(["scenario_id", "strategy"], sort=False)
     scenario_strategies = frame.groupby("scenario_id")["strategy"].agg(lambda values: set(values))
-    if not scenario_strategies.map(lambda values: values == set(PRICING_STRATEGIES)).all():
-        raise ValueError("Every scenario must contain all four pricing strategies.")
+    if not scenario_strategies.map(lambda values: values == set(expected_strategies)).all():
+        raise ValueError("Every scenario must contain all selected pricing strategies.")
 
     interval = pd.Timedelta(minutes=INTERVAL_MINUTES)
     hours = INTERVAL_MINUTES / 60
@@ -98,6 +111,11 @@ def validate_comparison_dataset(frame: pd.DataFrame, *, historical_quotes: bool 
         key = (row.scenario_id, row.strategy)
         if key != previous_key:
             last_published_price = None
+        if row.strategy == "ml_based":
+            if last_published_price is not None and row.price > last_published_price:
+                raise ValueError(f"Recorded price increases in {row.scenario_id}/ml_based.")
+            previous_key, last_published_price = key, row.price
+            continue
         inputs = dict(
             base_price=row.base_price, total_time=row.total_time,
             remaining_time=row.remaining_time, stock=int(row.stock),
@@ -119,9 +137,13 @@ def validate_comparison_dataset(frame: pd.DataFrame, *, historical_quotes: bool 
         previous_key, last_published_price = key, quote["current_price"]
 
 
-def summarize_scenario_strategies(frame: pd.DataFrame, *, historical_quotes: bool = False) -> pd.DataFrame:
+def summarize_scenario_strategies(
+    frame: pd.DataFrame, *, historical_quotes: bool = False,
+    expected_strategies: tuple[str, ...] = PRICING_STRATEGIES,
+) -> pd.DataFrame:
     """Return one full-precision summary per scenario and strategy."""
-    validate_comparison_dataset(frame, historical_quotes=historical_quotes)
+    validate_comparison_dataset(frame, historical_quotes=historical_quotes,
+                                expected_strategies=expected_strategies)
     summary = frame.groupby(["scenario_id", "strategy"], sort=False).agg(
         category=("category", "first"),
         initial_stock=("initial_stock", "first"),
@@ -136,12 +158,14 @@ def summarize_scenario_strategies(frame: pd.DataFrame, *, historical_quotes: boo
     summary["waste_rate_pct"] = 100 * summary["total_waste"] / summary["initial_stock"]
     summary["ended_by_stock_depletion"] = summary["final_remaining_time"].gt(INTERVAL_MINUTES / 60)
     summary["ended_with_waste"] = summary["total_waste"].gt(0)
-    order = {strategy: index for index, strategy in enumerate(PRICING_STRATEGIES)}
+    order = {strategy: index for index, strategy in enumerate(expected_strategies)}
     summary["_order"] = summary["strategy"].map(order)
     return summary.sort_values(["scenario_id", "_order"]).drop(columns="_order").reset_index(drop=True)
 
 
-def compare_pricing_strategies(scenario_summary: pd.DataFrame) -> pd.DataFrame:
+def compare_pricing_strategies(
+    scenario_summary: pd.DataFrame, *, expected_strategies: tuple[str, ...] = PRICING_STRATEGIES,
+) -> pd.DataFrame:
     """Aggregate complete scenario summaries, weighting each scenario equally for discount."""
     required = {
         "scenario_id", "strategy", "initial_stock", "total_units_sold", "total_revenue_egp",
@@ -153,8 +177,8 @@ def compare_pricing_strategies(scenario_summary: pd.DataFrame) -> pd.DataFrame:
     if scenario_summary.duplicated(["scenario_id", "strategy"]).any():
         raise ValueError("scenario_summary contains duplicate trajectories.")
     paired = scenario_summary.groupby("scenario_id")["strategy"].agg(lambda values: set(values))
-    if paired.empty or not paired.map(lambda values: values == set(PRICING_STRATEGIES)).all():
-        raise ValueError("scenario_summary must contain four complete paths per scenario.")
+    if paired.empty or not paired.map(lambda values: values == set(expected_strategies)).all():
+        raise ValueError("scenario_summary must contain one complete path per selected strategy.")
     summary = scenario_summary.groupby("strategy", sort=False).agg(
         scenario_count=("scenario_id", "nunique"),
         observation_count=("active_intervals", "sum"),
@@ -182,13 +206,15 @@ def compare_pricing_strategies(scenario_summary: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Strategy inventory totals do not balance.")
     if not np.allclose(summary["sell_through_rate_pct"] + summary["waste_rate_pct"], 100):
         raise ValueError("Strategy sell-through and waste rates do not add to 100%.")
-    return summary.loc[list(PRICING_STRATEGIES)].reset_index()
+    return summary.loc[list(expected_strategies)].reset_index()
 
 
-def calculate_strategy_tradeoffs(strategy_summary: pd.DataFrame) -> pd.DataFrame:
-    """Compare the three other strategies with Fixed using signed descriptive changes."""
-    if not isinstance(strategy_summary, pd.DataFrame) or list(strategy_summary["strategy"]) != list(PRICING_STRATEGIES):
-        raise ValueError("strategy_summary must contain fixed, linear, nonlinear, adaptive in order.")
+def calculate_strategy_tradeoffs(
+    strategy_summary: pd.DataFrame, *, expected_strategies: tuple[str, ...] = PRICING_STRATEGIES,
+) -> pd.DataFrame:
+    """Compare each other strategy with Fixed using signed descriptive changes."""
+    if not isinstance(strategy_summary, pd.DataFrame) or list(strategy_summary["strategy"]) != list(expected_strategies):
+        raise ValueError("strategy_summary must contain the selected strategies in order.")
     rows = strategy_summary.set_index("strategy")
     fixed = rows.loc["fixed"]
 
@@ -196,7 +222,7 @@ def calculate_strategy_tradeoffs(strategy_summary: pd.DataFrame) -> pd.DataFrame
         return 100 * change / reference if reference != 0 else None
 
     comparisons = []
-    for strategy in PRICING_STRATEGIES[1:]:
+    for strategy in expected_strategies[1:]:
         current = rows.loc[strategy]
         revenue_change = current["total_revenue_egp"] - fixed["total_revenue_egp"]
         sold_change = int(current["total_units_sold"] - fixed["total_units_sold"])
@@ -242,7 +268,7 @@ def print_strategy_comparison_report(
         ("Lowest average discount", "average_discount_pct", False),
     ):
         print(f"{label}: {', '.join(_leaders(strategy_summary, field, highest))}")
-    print(f"Inventory across all four strategies: {int(strategy_summary['initial_stock'].sum())} "
+    print(f"Inventory across all {len(strategy_summary)} strategies: {int(strategy_summary['initial_stock'].sum())} "
           f"= {int(strategy_summary['total_units_sold'].sum())} sold "
           f"+ {int(strategy_summary['total_waste'].sum())} waste.")
     print("Revenue is not profit; higher revenue and lower waste are separate objectives.")
@@ -271,8 +297,9 @@ def _publish_staged(staged: list[tuple[Path, Path]], *, overwrite: bool) -> None
 def export_comparison_results(
     strategy_summary: pd.DataFrame, scenario_summary: pd.DataFrame,
     output_dir: str | Path = DEFAULT_RESULTS_DIR, *, overwrite: bool = False,
+    strategy_float_format: str = "%.17g",
 ) -> tuple[Path, Path]:
-    """Save both full-precision UTF-8 summaries and verify their read-back."""
+    """Save UTF-8 summaries and verify their read-back."""
     output_dir = Path(output_dir)
     paths = (output_dir / "strategy_comparison.csv", output_dir / "scenario_comparison.csv")
     if not overwrite and any(path.exists() for path in paths):
@@ -280,11 +307,13 @@ def export_comparison_results(
     output_dir.mkdir(parents=True, exist_ok=True)
     staged = []
     try:
-        for frame, destination in zip((strategy_summary, scenario_summary), paths, strict=True):
+        for index, (frame, destination) in enumerate(zip((strategy_summary, scenario_summary), paths, strict=True)):
             with NamedTemporaryFile(dir=output_dir, prefix=".comparison-", suffix=".csv", delete=False) as stream:
                 temporary = Path(stream.name)
             staged.append((temporary, destination))
-            frame.to_csv(temporary, index=False, encoding="utf-8", float_format="%.17g", lineterminator="\n")
+            float_format = strategy_float_format if index == 0 else "%.17g"
+            frame.to_csv(temporary, index=False, encoding="utf-8", float_format=float_format,
+                         lineterminator="\n")
             check = pd.read_csv(temporary)
             if list(check.columns) != list(frame.columns) or len(check) != len(frame):
                 raise ValueError(f"CSV read-back shape or schema disagrees: {destination.name}.")
@@ -304,11 +333,11 @@ def export_comparison_results(
 
 def plot_strategy_comparison(
     strategy_summary: pd.DataFrame, output_dir: str | Path = DEFAULT_RESULTS_DIR / "figures",
-    *, overwrite: bool = False,
+    *, overwrite: bool = False, expected_strategies: tuple[str, ...] = PRICING_STRATEGIES,
 ) -> tuple[Path, ...]:
     """Save four annotated 220-DPI bar charts from the calculated strategy totals."""
-    if list(strategy_summary["strategy"]) != list(PRICING_STRATEGIES):
-        raise ValueError("Charts require the four strategies in approved order.")
+    if list(strategy_summary["strategy"]) != list(expected_strategies):
+        raise ValueError("Charts require the selected strategies in order.")
     output_dir = Path(output_dir)
     paths = tuple(output_dir / filename for filename, *_ in FIGURE_SPECS)
     if not overwrite and any(path.exists() for path in paths):
@@ -329,7 +358,8 @@ def plot_strategy_comparison(
             staged.append((temporary, destination))
             fig, ax = plt.subplots(figsize=(8.5, 5.4))
             try:
-                bars = ax.bar(PRICING_STRATEGIES, values, color=STRATEGY_COLORS, width=0.62)
+                bars = ax.bar(expected_strategies, values, color=STRATEGY_COLORS[:len(expected_strategies)],
+                              width=0.62)
                 ax.bar_label(bars, labels=[annotation.format(value) for value in values], padding=4)
                 ax.set_ylim(0, max(values) * 1.16 if max(values) else 1)
                 ax.set_ylabel(ylabel)
