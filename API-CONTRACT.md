@@ -107,17 +107,31 @@ The original Task 3 model and evaluation describe the earlier experiment in
 
 ## Demand prediction function for the future HTTP adapter
 
-`demand_model.predict_demand()` takes `price` (EGP), `discount` (fraction 0–1),
+`demand_model.predict_demand()` and the portable JSON equivalent
+`portable_demand.predict_portable_demand()` take `price` (EGP), `discount` (fraction 0–1),
 `category`, `stock`, `remaining_time` (hours), `day` (UTC weekday, Monday=0),
 and `hour` (UTC hour, 0–23). The current eight-feature production model also
 requires `demand_level` (`low`, `medium`, or `high`) supplied before the sale
 interval. The seven-feature reference model requires that field to be omitted.
-The function returns `predicted_units_sold`, `raw_prediction`,
-`prediction_interval_minutes`, `available`, and `reason`. Predictions are
-clipped to the interval from zero to opening stock. Expired and out-of-stock
-requests return zero predicted units, `raw_prediction: null`, and their
-availability reason. This is a Python function contract; no HTTP response or
-status-code behavior has been implemented or tested yet.
+The planned `POST /pricing/predict-demand` response names both values explicitly:
+
+```json
+{
+  "raw_prediction": 2.4,
+  "predicted_units_sold": 2.4,
+  "prediction_interval_minutes": 15,
+  "available": true,
+  "reason": null
+}
+```
+
+`raw_prediction` is the unbounded linear model output for diagnostics.
+`predicted_units_sold` is `min(stock, max(0, raw_prediction))`, preserving
+fractional expected units; the future optimizer must use this clipped value.
+The reported model MAE, RMSE and R² also use clipped predictions. Expired and
+out-of-stock requests return `raw_prediction: null`,
+`predicted_units_sold: 0.0`, `available: false`, and the reason. This is the
+planned HTTP response contract, not an implemented or tested HTTP endpoint.
 
 The synthetic simulator supplies `demand_level` in the current experiments.
 A reliable real pre-sale source for it has not yet been defined with the

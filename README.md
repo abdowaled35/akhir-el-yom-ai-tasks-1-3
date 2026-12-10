@@ -10,11 +10,11 @@ The Week 2 A1–A4 corrections are represented in the published pricing historie
 | --- | --- |
 | `pricing_engine.py`, `test_pricing_engine.py` | Four discount strategies, publication limits, availability and pricing tests |
 | `sales_simulator.py`, `strategy_comparison.py` | Synthetic dataset generator and paired strategy comparison |
-| `demand_model.py`, `train_demand.py`, `test_demand_selection.py` | Dataset checks, grouped model selection, training and tests |
+| `demand_model.py`, `train_demand.py`, `portable_demand.py`, `test_demand_selection.py`, `test_portable_demand.py` | Dataset checks, grouped model selection, training, portable inference and parity tests |
 | `test_published_simulation.py` | Published-price and inventory checks |
 | `data/published/` | Current post-A1 synthetic datasets and provenance metadata |
 | `results/published/` | Current scenario/strategy CSVs and simulated charts |
-| `models/retrained/published_*` | Small saved eight-feature models, seven-feature references and metadata |
+| `models/retrained/published_*` | Small saved eight-feature Joblib models, seven-feature references, metadata and portable JSON models |
 | `reports/` | Three current case-study PDFs and comparison CSVs; older report under `reports/historical/` |
 | `Task_1_Pricing_Engine.ipynb`, `Task_3_Demand_Model.ipynb` | Explanatory notebooks; older embedded experiments are labelled historical where applicable |
 
@@ -22,7 +22,7 @@ The root `data/synthetic_sales.csv`, root `results/` comparison, `models/demand_
 
 ## Setup from a fresh clone
 
-Use Python 3.12.10 to load the committed model artifacts: their loader checks the Python patch version as well as the pinned scientific packages. In PowerShell, from the repository root:
+Use Python 3.12.10 to load the committed Joblib model artifacts and run the full parity test suite: the Joblib loader checks the Python patch version as well as the pinned scientific packages. Portable JSON inference needs only Python's standard library and does not require that patch version. In PowerShell, from the repository root:
 
 ```powershell
 python -m venv .venv
@@ -33,7 +33,7 @@ python -m venv .venv
 
 On macOS/Linux, use `python3.12 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`. `requirements.txt` pins the six third-party packages imported by the project code; pip installs their transitive dependencies. No database, credentials, backend or API service is needed for Tasks 1–3.
 
-If your Python 3.12 patch version differs from 3.12.10, regenerate the models using the training commands below before loading them. The dataset generator and test suite do not require the saved Joblib files.
+If your Python 3.12 patch version differs from 3.12.10, use the portable JSON model for inference or regenerate Joblib models using the training commands below. The dataset generator does not require saved Joblib files; the permanent JSON-vs-Joblib parity tests do.
 
 Activate the virtual environment before using the plain `python` commands below, or replace `python` with the environment's interpreter path shown above. On PowerShell the activation command is `.\.venv\Scripts\Activate.ps1`; if local execution policy prevents activation, use the interpreter path directly.
 
@@ -71,7 +71,9 @@ python train_demand.py --dataset data/published/synthetic_sales.csv --output tmp
 python train_demand.py --dataset data/published/cairo_peaks/synthetic_sales.csv --output tmp/models/replay_cairo.joblib --seed 42
 ```
 
-Each run compares DummyRegressor, LinearRegression, DecisionTreeRegressor and RandomForestRegressor on both the official seven inputs and an eight-input experiment adding `demand_level`. Scenario groups stay separate between training and held-out evaluation. The existing selection rule keeps the baseline unless the best grouped CV MAE improves by at least 2%, then selects the simplest model within one standard error of the best. The eight-feature selected model is saved at the requested output path, with a loadable seven-feature `_reference_7.joblib` model and one metadata JSON beside it. The current published runs selected the baseline for seven features and LinearRegression for eight features on both datasets.
+Each run compares DummyRegressor, LinearRegression, DecisionTreeRegressor and RandomForestRegressor on both the official seven inputs and an eight-input experiment adding `demand_level`. Scenario groups stay separate between training and held-out evaluation. The existing selection rule keeps the baseline unless the best grouped CV MAE improves by at least 2%, then selects the simplest model within one standard error of the best. The eight-feature selected model is saved at the requested output path, with a loadable seven-feature `_reference_7.joblib` model and one metadata JSON beside it. When the selected production model is LinearRegression, `train_demand.py` also verifies raw and clipped prediction parity on representative dataset intervals and writes `_portable.json`; export fails clearly for other selected model types. The current published runs selected the baseline for seven features and LinearRegression for eight features on both datasets.
+
+The committed `models/retrained/published_*_production_portable.json` files contain the linear coefficients, intercept, exact post-preprocessing feature order, category levels, demand encoding, source dataset and Joblib SHA-256 values, selection rule, and clipped evaluation metrics. `portable_demand.py` loads and predicts from them with Python's standard library only, so inference does not deserialize Joblib or depend on the training Python patch version. The committed Joblib files remain the training and parity references. The permanent `test_portable_demand.py` tests compare both published JSON models against their Joblib sources for `raw_prediction` and stock-clipped `predicted_units_sold`; each new CLI training export runs the same parity check before writing JSON. `raw_prediction` may be negative or above stock; the service or optimizer must consume the clipped `predicted_units_sold`. Published MAE, RMSE and R² describe clipped predictions.
 
 The eighth feature is an A3 investigation, not one of the instructor's seven Task 3 inputs. The simulator supplies `demand_level`; a real pre-sale backend source has not yet been defined. Do not use observed sales from the prediction interval to create it. The default `train_demand.py` dataset and default `load_demand_model()` artifact point to historical Task 3 files, so pass explicit published paths for current work. Load only trusted Joblib artifacts in a compatible Python environment.
 

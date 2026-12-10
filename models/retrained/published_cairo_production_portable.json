@@ -1,0 +1,97 @@
+{
+  "clipping_policy": "min(stock, max(0, raw_prediction)); no integer rounding",
+  "coefficients": [
+    0.002608170225456159,
+    1.6329202985517373,
+    0.00438399933471164,
+    0.0038592061093694063,
+    0.012570552336682306,
+    0.015618471154312918,
+    0.7957277568282035,
+    0.10516199621688684,
+    -0.030043643988062224,
+    0.029258974382134262,
+    -0.10437732661095989
+  ],
+  "dataset_path": "data/published/cairo_peaks/synthetic_sales.csv",
+  "dataset_sha256": "aa158f9fb8862ab0602a97b8f965481f15e86ddb18278cc59df3dd82dacc7e94",
+  "demand_level_encoding": {
+    "high": 2,
+    "low": 0,
+    "medium": 1
+  },
+  "evaluation_metrics": {
+    "cv": {
+      "mae": 1.0007563356960705,
+      "mae_se": 0.02647550114078464,
+      "mae_std": 0.05920102028916768,
+      "r2": 0.16828690008205005,
+      "rmse": 1.3039847885531144
+    },
+    "heldout": {
+      "mae": 0.9771959678295875,
+      "r2": 0.23426832768172057,
+      "rmse": 1.2819521342552622
+    },
+    "metric_prediction_type": "clipped"
+  },
+  "intercept": -0.19212505462135465,
+  "learned_categories": [
+    "bakery",
+    "dairy",
+    "fruits",
+    "meals"
+  ],
+  "model_type": "LinearRegression",
+  "prediction_interval_minutes": 15,
+  "raw_feature_names": [
+    "price",
+    "discount",
+    "category",
+    "stock",
+    "remaining_time",
+    "day",
+    "hour",
+    "demand_level"
+  ],
+  "schema_version": "1.0",
+  "selection_rule": {
+    "best_cv_mae": 1.0007563356960705,
+    "best_model": "LinearRegression",
+    "best_standard_error": 0.02647550114078464,
+    "eligible_by_one_se": [
+      "LinearRegression",
+      "DecisionTreeRegressor",
+      "RandomForestRegressor"
+    ],
+    "fold_count": 5,
+    "metric": "mean clipped MAE across grouped training folds",
+    "minimum_relative_improvement": 0.02,
+    "name": "two_percent_gate_then_one_standard_error",
+    "one_se_limit": 1.0272318368368551,
+    "relative_improvement_over_baseline": 0.10695395916400573,
+    "selected_model": "LinearRegression",
+    "simplicity_order": [
+      "DummyRegressor",
+      "LinearRegression",
+      "DecisionTreeRegressor",
+      "RandomForestRegressor"
+    ],
+    "standard_error_definition": "best model's fold MAE std / sqrt(number of folds)",
+    "std_definition": "sample standard deviation across folds (ddof=1)"
+  },
+  "source_joblib_sha256": "ab554f5d2d247b96a9eb4555122043e4a2b8a05109798d2fc4efe33537351f92",
+  "transformed_feature_names": [
+    "numeric__price",
+    "numeric__discount",
+    "numeric__stock",
+    "numeric__remaining_time",
+    "numeric__day",
+    "numeric__hour",
+    "numeric__demand_level",
+    "categorical__category_bakery",
+    "categorical__category_dairy",
+    "categorical__category_fruits",
+    "categorical__category_meals"
+  ]
+}
