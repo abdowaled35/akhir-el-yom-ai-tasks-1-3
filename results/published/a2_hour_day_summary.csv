@@ -1,0 +1,63 @@
+profile,group,cairo_value,observations,units_sold,mean_units_sold
+Baseline,hour,0,705,1001,1.419858
+Baseline,hour,1,670,881,1.314925
+Baseline,hour,2,764,967,1.265707
+Baseline,hour,3,836,1156,1.382775
+Baseline,hour,4,769,1081,1.405722
+Baseline,hour,5,629,824,1.310016
+Baseline,hour,6,569,721,1.267135
+Baseline,hour,7,589,740,1.256367
+Baseline,hour,8,622,863,1.387460
+Baseline,hour,9,621,755,1.215781
+Baseline,hour,10,608,945,1.554276
+Baseline,hour,11,606,800,1.320132
+Baseline,hour,12,596,840,1.409396
+Baseline,hour,13,572,687,1.201049
+Baseline,hour,14,655,694,1.059542
+Baseline,hour,15,754,848,1.124668
+Baseline,hour,16,838,1050,1.252983
+Baseline,hour,17,789,1063,1.347275
+Baseline,hour,18,720,981,1.362500
+Baseline,hour,19,746,1089,1.459786
+Baseline,hour,20,727,1127,1.550206
+Baseline,hour,21,757,1070,1.413474
+Baseline,hour,22,828,1094,1.321256
+Baseline,hour,23,734,1089,1.483651
+Baseline,weekday,0,2119,3101,1.463426
+Baseline,weekday,1,1955,2303,1.178005
+Baseline,weekday,2,1640,2231,1.360366
+Baseline,weekday,3,2792,3709,1.328438
+Baseline,weekday,4,3235,4229,1.307264
+Baseline,weekday,5,2498,3426,1.371497
+Baseline,weekday,6,2465,3367,1.365923
+Cairo peaks,hour,0,628,895,1.425159
+Cairo peaks,hour,1,623,779,1.250401
+Cairo peaks,hour,2,734,1000,1.362398
+Cairo peaks,hour,3,797,1117,1.401506
+Cairo peaks,hour,4,733,1041,1.420191
+Cairo peaks,hour,5,614,852,1.387622
+Cairo peaks,hour,6,565,752,1.330973
+Cairo peaks,hour,7,576,715,1.241319
+Cairo peaks,hour,8,607,883,1.454695
+Cairo peaks,hour,9,598,777,1.299331
+Cairo peaks,hour,10,589,985,1.672326
+Cairo peaks,hour,11,596,783,1.313758
+Cairo peaks,hour,12,556,1078,1.938849
+Cairo peaks,hour,13,478,796,1.665272
+Cairo peaks,hour,14,577,878,1.521664
+Cairo peaks,hour,15,661,771,1.166415
+Cairo peaks,hour,16,735,983,1.337415
+Cairo peaks,hour,17,708,1008,1.423729
+Cairo peaks,hour,18,681,894,1.312775
+Cairo peaks,hour,19,669,1551,2.318386
+Cairo peaks,hour,20,609,1354,2.223317
+Cairo peaks,hour,21,603,1174,1.946932
+Cairo peaks,hour,22,653,971,1.486983
+Cairo peaks,hour,23,640,995,1.554688
+Cairo peaks,weekday,0,1964,3114,1.585540
+Cairo peaks,weekday,1,1832,2364,1.290393
+Cairo peaks,weekday,2,1561,2266,1.451634
+Cairo peaks,weekday,3,2646,3805,1.438020
+Cairo peaks,weekday,4,2796,4508,1.612303
+Cairo peaks,weekday,5,2144,3545,1.653451
+Cairo peaks,weekday,6,2287,3430,1.499781

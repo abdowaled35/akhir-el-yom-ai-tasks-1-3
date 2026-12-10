@@ -1,0 +1,37 @@
+{
+  "synthetic": true,
+  "profile": "published_baseline",
+  "dataset": "synthetic_sales.csv",
+  "seed": 42,
+  "scenarios": 240,
+  "strategies": [
+    "fixed",
+    "linear",
+    "nonlinear",
+    "adaptive"
+  ],
+  "observations": 16704,
+  "interval_minutes": 15,
+  "storage_timezone": "UTC",
+  "feature_day": "UTC weekday; Monday=0",
+  "feature_hour": "UTC hour; 0-23",
+  "shopping_timezone": "Africa/Cairo for analysis only",
+  "arrival_model": "Poisson arrivals by demand level with no hour or weekday multiplier. Synthetic assumptions, not observed retail statistics.",
+  "base_arrival_rates_per_interval": {
+    "low": 2.0,
+    "medium": 4.0,
+    "high": 7.0
+  },
+  "hour_multiplier": 1.0,
+  "weekday_multiplier": 1.0,
+  "pricing": "A1 published unit prices are rounded to whole piastres and cannot exceed the last published price of the same scenario and strategy.",
+  "reproduce": "python sales_simulator.py --seed 42 --scenario-count 240 --output data/published/replay.csv",
+  "validation": {
+    "units_sold_above_opening_stock": 0,
+    "scenario_strategy_trajectories": 960,
+    "price_increases_within_trajectory": 0
+  },
+  "task_3_evaluation": "The published dataset was retrained and evaluated with both seven- and eight-feature setups; see models/retrained/published_original_production_metadata.json.",
+  "dataset_path": "data/published/synthetic_sales.csv",
+  "dataset_sha256": "2f4a21978bd9f4dd1e97475f9eb5a3baf55fb2b00d9443ef96b501e570304285"
+}

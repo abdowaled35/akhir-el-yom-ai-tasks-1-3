@@ -1,0 +1,56 @@
+{
+  "synthetic": true,
+  "profile": "cairo_peaks_published",
+  "dataset": "synthetic_sales.csv",
+  "seed": 42,
+  "scenarios": 240,
+  "strategies": [
+    "fixed",
+    "linear",
+    "nonlinear",
+    "adaptive"
+  ],
+  "observations": 15230,
+  "interval_minutes": 15,
+  "storage_timezone": "UTC",
+  "feature_day": "UTC weekday; Monday=0",
+  "feature_hour": "UTC hour; 0-23",
+  "shopping_timezone": "Africa/Cairo",
+  "arrival_model": "Poisson arrivals. Each synthetic demand-level rate is multiplied by the Cairo shopping-hour and weekday factors; these are assumptions, not observed retail statistics.",
+  "base_arrival_rates_per_interval": {
+    "low": 2.0,
+    "medium": 4.0,
+    "high": 7.0
+  },
+  "lunch": {
+    "start_inclusive": "12:00",
+    "end_exclusive": "15:00",
+    "multiplier": 1.35
+  },
+  "dinner": {
+    "start_inclusive": "19:00",
+    "end_exclusive": "22:00",
+    "multiplier": 1.5
+  },
+  "other_hours_multiplier": 1.0,
+  "weekend": {
+    "days": [
+      "Friday",
+      "Saturday"
+    ],
+    "multiplier": 1.15
+  },
+  "other_days_multiplier": 1.0,
+  "combination": "multiply hour and weekday factors",
+  "pricing": "A1 published unit prices are rounded to whole piastres and cannot exceed the last published price of the same scenario and strategy.",
+  "reproduce": "python sales_simulator.py --seed 42 --scenario-count 240 --cairo-peaks --output data/published/cairo_peaks/replay.csv",
+  "baseline_path": "../synthetic_sales.csv",
+  "validation": {
+    "units_sold_above_opening_stock": 0,
+    "scenario_strategy_trajectories": 960,
+    "price_increases_within_trajectory": 0
+  },
+  "task_3_evaluation": "The published dataset was retrained and evaluated with both seven- and eight-feature setups; see models/retrained/published_cairo_production_metadata.json.",
+  "dataset_path": "data/published/cairo_peaks/synthetic_sales.csv",
+  "dataset_sha256": "aa158f9fb8862ab0602a97b8f965481f15e86ddb18278cc59df3dd82dacc7e94"
+}

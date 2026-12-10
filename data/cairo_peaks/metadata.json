@@ -1,0 +1,57 @@
+{
+  "synthetic": true,
+  "profile": "cairo_peaks",
+  "dataset": "synthetic_sales.csv",
+  "dataset_path": "data/cairo_peaks/synthetic_sales.csv",
+  "dataset_sha256": "675c51caf3cac881df7e840fb4d377bcae8e90c1f4174544e104b05dfcaefd91",
+  "status": "historical_pre_A1",
+  "seed": 42,
+  "scenarios": 240,
+  "strategies": [
+    "fixed",
+    "linear",
+    "nonlinear",
+    "adaptive"
+  ],
+  "observations": 15296,
+  "interval_minutes": 15,
+  "storage_timezone": "UTC",
+  "feature_day": "UTC weekday; Monday=0",
+  "feature_hour": "UTC hour; 0–23",
+  "shopping_timezone": "Africa/Cairo",
+  "arrival_model": "Poisson with mean equal to the demand-level rate times the shopping-hour and weekday factors. Synthetic assumptions for this experiment, not measured retail statistics.",
+  "base_arrival_rates_per_interval": {
+    "low": 2,
+    "medium": 4,
+    "high": 7
+  },
+  "lunch": {
+    "start_inclusive": "12:00",
+    "end_exclusive": "15:00",
+    "multiplier": 1.35
+  },
+  "dinner": {
+    "start_inclusive": "19:00",
+    "end_exclusive": "22:00",
+    "multiplier": 1.5
+  },
+  "other_hours_multiplier": 1,
+  "weekend": {
+    "days": [
+      "Friday",
+      "Saturday"
+    ],
+    "multiplier": 1.15
+  },
+  "other_days_multiplier": 1,
+  "combination": "multiply hour and weekday factors",
+  "reproduce": "python sales_simulator.py --seed 42 --scenario-count 240 --cairo-peaks --historical-quotes --output replay.csv",
+  "timezone_dependency": "Python zoneinfo with IANA time zone data (tzdata on Windows).",
+  "baseline_path": "../synthetic_sales.csv",
+  "baseline_observations": 16797,
+  "validation": {
+    "units_sold_above_opening_stock": 0,
+    "scenario_strategy_trajectories": 960
+  },
+  "task_3_evaluation": "The published Task 3 model and metrics use the baseline file. This dataset has not been used in a model evaluation."
+}

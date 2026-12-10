@@ -15,10 +15,11 @@ from pathlib import Path
 from random import Random
 from sys import float_info
 from tempfile import NamedTemporaryFile
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from pricing_engine import calculate_price, validate_inputs
+from pricing_engine import calculate_price, strategy_discount, validate_inputs
 
 
 # Inclusive ranges in EGP per unit, units of stock, and listing hours.
@@ -36,6 +37,12 @@ INTERVAL_DURATION = timedelta(minutes=INTERVAL_MINUTES)
 
 # Synthetic mean potential customer arrivals per 15-minute interval.
 DEMAND_RATES = {"low": 2.0, "medium": 4.0, "high": 7.0}
+
+# Optional synthetic arrival assumptions, interpreted in Cairo local time.
+CAIRO_LUNCH = (12, 15, 1.35)
+CAIRO_DINNER = (19, 22, 1.50)
+CAIRO_WEEKEND_DAYS = (4, 5)  # Monday = 0.
+CAIRO_WEEKEND_FACTOR = 1.15
 
 # Synthetic probabilities of the next demand level given the current level.
 DEMAND_TRANSITIONS = {
@@ -59,7 +66,7 @@ DATASET_COLUMNS = (
     "timestamp", "day", "hour", "demand", "price_sensitivity", "stock",
     "units_sold", "revenue", "remaining_stock", "waste",
 )
-DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "data" / "synthetic_sales.csv"
+DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "data" / "published" / "synthetic_sales.csv"
 DEFAULT_SCENARIO_COUNT = 240
 TARGET_OBSERVATIONS = 12_000
 
@@ -148,12 +155,25 @@ def _validate_demand(demand: str) -> None:
         raise ValueError("demand must be low, medium, or high.")
 
 
-def sample_customer_count(demand: str, rng: np.random.Generator) -> int:
-    """Draw potential arrivals for one interval from the demand level's Poisson rate."""
+def sample_customer_count(
+    demand: str, rng: np.random.Generator, *, shopping_timestamp: datetime | None = None
+) -> int:
+    """Draw interval arrivals, optionally applying the Cairo shopping profile."""
     _validate_demand(demand)
     if not isinstance(rng, np.random.Generator):
         raise ValueError("rng must be a NumPy random Generator.")
-    return int(rng.poisson(DEMAND_RATES[demand]))
+    rate = DEMAND_RATES[demand]
+    if shopping_timestamp is not None:
+        if shopping_timestamp.utcoffset() is None:
+            raise ValueError("The shopping interval must have a timezone.")
+        local = shopping_timestamp.astimezone(ZoneInfo("Africa/Cairo"))
+        for start, end, factor in (CAIRO_LUNCH, CAIRO_DINNER):
+            if start <= local.hour < end:
+                rate *= factor
+                break
+        if local.weekday() in CAIRO_WEEKEND_DAYS:
+            rate *= CAIRO_WEEKEND_FACTOR
+    return int(rng.poisson(rate))
 
 
 def _next_demand(demand: str, rng: np.random.Generator) -> str:
@@ -206,7 +226,9 @@ def _scenario_seed_sequence(scenario_id: str, seed: int) -> np.random.SeedSequen
     return np.random.SeedSequence(scenario_seed)
 
 
-def generate_demand_profile(scenario: Scenario, seed: int = 42) -> list[IntervalDemand]:
+def generate_demand_profile(
+    scenario: Scenario, seed: int = 42, *, cairo_peaks: bool = False
+) -> list[IntervalDemand]:
     """Generate a full UTC demand profile shared by all strategies for this scenario."""
     interval_count = _validate_profile_inputs(scenario, seed)
     demand = scenario.initial_demand
@@ -219,11 +241,14 @@ def generate_demand_profile(scenario: Scenario, seed: int = 42) -> list[Interval
     for index in range(interval_count):
         if index > 0:
             demand = _next_demand(demand, transition_rng)
+        timestamp = start + index * INTERVAL_DURATION
         profile.append(IntervalDemand(
-            timestamp=start + index * INTERVAL_DURATION,
+            timestamp=timestamp,
             remaining_time=(interval_count - index) / INTERVALS_PER_HOUR,
             demand=demand,
-            potential_customers=sample_customer_count(demand, arrival_rng),
+            potential_customers=sample_customer_count(
+                demand, arrival_rng, shopping_timestamp=timestamp if cairo_peaks else None
+            ),
         ))
     return profile
 
@@ -455,11 +480,24 @@ def _validate_purchase_profile(
         _validate_customer_draws(draws)
 
 
+def historical_simulation_quote(inputs: dict) -> dict:
+    """Replay a sellable interval from the archived, pre-publication experiment."""
+    validate_inputs(**inputs)
+    if inputs["remaining_time"] == 0 or inputs["stock"] == 0:
+        raise ValueError("Historical simulation rows must describe a sellable interval.")
+    rate = strategy_discount(
+        inputs["strategy"], inputs["total_time"], inputs["remaining_time"], inputs["min_discount"],
+        inputs["max_discount"], inputs.get("demand_level"), inputs.get("gamma"), inputs.get("fixed_discount_rate"),
+    )
+    return {"available": True, "current_price": inputs["base_price"] * (1 - rate), "discount": rate}
+
+
 def simulate_strategy(
     scenario: Scenario,
     strategy: str,
     demand_profile: list[IntervalDemand],
     purchase_draws: list[IntervalPurchaseDraws],
+    *, historical_quotes: bool = False,
 ) -> list[dict]:
     """Simulate one strategy from opening stock to sellout or expiry, using supplied profiles."""
     _validate_scenario_identity(scenario)
@@ -478,14 +516,16 @@ def simulate_strategy(
     _validate_demand_profile(scenario, demand_profile, interval_count)
     _validate_purchase_profile(demand_profile, purchase_draws)
 
-    minimum_price = scenario.base_price * (1.0 - scenario.max_discount)
-    maximum_price = scenario.base_price * (1.0 - scenario.min_discount)
+    last_published_price = None
     observations = []
     for interval, purchases in zip(demand_profile, purchase_draws, strict=True):
         if stock == 0:
             break
         inputs = _pricing_inputs(scenario, strategy, interval.remaining_time, stock, interval.demand)
-        quote = calculate_price(**inputs)
+        if historical_quotes:
+            quote = historical_simulation_quote(inputs)
+        else:
+            quote = calculate_price(**inputs, last_published_price=last_published_price)
         if quote.get("available") is not True:
             raise RuntimeError(
                 f"Pricing engine returned unavailable for {scenario.scenario_id}, {strategy}, "
@@ -496,8 +536,6 @@ def simulate_strategy(
         _validate_finite_number("discount", discount)
         if not scenario.min_discount <= discount <= scenario.max_discount:
             raise ValueError("Pricing engine returned a discount outside the merchant limits.")
-        if not minimum_price <= price <= maximum_price:
-            raise ValueError("Pricing engine returned a price outside the merchant limits.")
 
         sales = simulate_sales_interval(
             price=price, discount=discount, stock=stock, remaining_time=interval.remaining_time,
@@ -528,24 +566,31 @@ def simulate_strategy(
             "waste": sales.waste,
         })
         stock = sales.remaining_stock
+        last_published_price = price
     return observations
 
 
-def simulate_scenario(scenario: Scenario, seed: int = 42) -> dict[str, list[dict]]:
+def simulate_scenario(
+    scenario: Scenario, seed: int = 42, *, cairo_peaks: bool = False, historical_quotes: bool = False
+) -> dict[str, list[dict]]:
     """Run each pricing strategy on the same customers, with its own opening inventory."""
-    demand_profile = generate_demand_profile(scenario, seed)
+    demand_profile = generate_demand_profile(scenario, seed, cairo_peaks=cairo_peaks)
     purchase_draws = generate_purchase_draws(scenario, demand_profile, seed)
     return {
-        strategy: simulate_strategy(scenario, strategy, demand_profile, purchase_draws)
+        strategy: simulate_strategy(scenario, strategy, demand_profile, purchase_draws,
+                                    historical_quotes=historical_quotes)
         for strategy in PRICING_STRATEGIES
     }
 
 
-def generate_dataset(scenario_count: int = DEFAULT_SCENARIO_COUNT, seed: int = 42) -> list[dict]:
+def generate_dataset(
+    scenario_count: int = DEFAULT_SCENARIO_COUNT, seed: int = 42, *, cairo_peaks: bool = False,
+    historical_quotes: bool = False,
+) -> list[dict]:
     """Return all observations for exactly scenario_count generated scenarios, in order."""
     observations = []
     for scenario in generate_scenarios(scenario_count, seed):
-        trajectories = simulate_scenario(scenario, seed)
+        trajectories = simulate_scenario(scenario, seed, cairo_peaks=cairo_peaks, historical_quotes=historical_quotes)
         for strategy in PRICING_STRATEGIES:
             rows = trajectories[strategy]
             if not rows or rows[0]["stock"] != scenario.initial_stock or rows[-1]["remaining_stock"] != 0:
@@ -624,21 +669,31 @@ def main() -> None:
     parser.add_argument("--scenario-count", type=int, default=DEFAULT_SCENARIO_COUNT,
                         help="Starting number of complete scenarios (default: 240).")
     parser.add_argument("--seed", type=int, default=42, help="Reproducible generation seed (default: 42).")
-    parser.add_argument("--output", type=Path, default=DEFAULT_DATASET_PATH,
-                        help="CSV destination (default: data/synthetic_sales.csv next to this module).")
+    parser.add_argument("--cairo-peaks", action="store_true",
+                        help="Apply synthetic lunch, dinner and Fri/Sat arrival multipliers in Africa/Cairo time.")
+    parser.add_argument("--output", type=Path,
+                        help="CSV destination (default: under data/published, optionally in cairo_peaks/).")
+    parser.add_argument("--historical-quotes", action="store_true",
+                        help="Replay the pre-A1 experiment; requires an explicit --output.")
     parser.add_argument("--overwrite", action="store_true", help="Explicitly replace the selected output file.")
     args = parser.parse_args()
+    if args.historical_quotes and args.output is None:
+        parser.error("Use --output for an explicit historical replay destination.")
+    if args.output is None:
+        args.output = (DEFAULT_DATASET_PATH.parent / "cairo_peaks" / DEFAULT_DATASET_PATH.name
+                       if args.cairo_peaks else DEFAULT_DATASET_PATH)
     if args.output.exists() and not args.overwrite:
         parser.error(f"{args.output} already exists. Use another --output or pass --overwrite.")
     count = args.scenario_count
     try:
-        observations = generate_dataset(count, args.seed)
+        options = dict(cairo_peaks=args.cairo_peaks, historical_quotes=args.historical_quotes)
+        observations = generate_dataset(count, args.seed, **options)
         while len(observations) < TARGET_OBSERVATIONS:
             shortfall = TARGET_OBSERVATIONS - len(observations)
             print(f"{len(observations):,} observations from {count} scenarios, short by {shortfall:,}.")
             count = (count * TARGET_OBSERVATIONS + len(observations) - 1) // len(observations)
             # Rebuild one full run with the same seed. Never append overlapping batches.
-            observations = generate_dataset(count, args.seed)
+            observations = generate_dataset(count, args.seed, **options)
         path = export_dataset_csv(observations, args.output, overwrite=args.overwrite)
     except (ValueError, OSError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")

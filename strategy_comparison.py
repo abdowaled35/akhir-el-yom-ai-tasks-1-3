@@ -9,10 +9,12 @@ import pandas as pd
 
 from demand_model import load_dataset, validate_dataset
 from pricing_engine import calculate_price
-from sales_simulator import INTERVAL_MINUTES, NONLINEAR_GAMMA, PRICING_STRATEGIES
+from sales_simulator import (
+    DEFAULT_DATASET_PATH, INTERVAL_MINUTES, NONLINEAR_GAMMA, PRICING_STRATEGIES, historical_simulation_quote,
+)
 
 
-DEFAULT_RESULTS_DIR = Path(__file__).resolve().parent / "results"
+DEFAULT_RESULTS_DIR = Path(__file__).resolve().parent / "results" / "published"
 FIGURE_SPECS = (
     ("revenue_comparison.png", "total_revenue_egp", "Total revenue (EGP)", "Revenue", "{:,.2f}"),
     ("sold_stock_comparison.png", "total_units_sold", "Units sold", "Sold stock", "{:,.0f}"),
@@ -23,7 +25,7 @@ FIGURE_SPECS = (
 STRATEGY_COLORS = ("#4477AA", "#228833", "#EEAA33", "#AA3377")
 
 
-def validate_comparison_dataset(frame: pd.DataFrame) -> None:
+def validate_comparison_dataset(frame: pd.DataFrame, *, historical_quotes: bool = False) -> None:
     """Check complete paired paths, shared conditions, inventory and recorded prices."""
     if not isinstance(frame, pd.DataFrame):
         raise ValueError("frame must be a pandas DataFrame with the approved observation schema.")
@@ -90,8 +92,12 @@ def validate_comparison_dataset(frame: pd.DataFrame) -> None:
     if not frame.groupby(["scenario_id", "timestamp"])["demand"].nunique().le(1).all():
         raise ValueError("Demand differs between strategies at a shared scenario timestamp.")
 
-    # Recheck recorded offers against the unchanged pricing engine and simulator configuration.
+    # Blocks were checked above for chronological order and continuity.
+    previous_key, last_published_price = None, None
     for row in frame.itertuples(index=False):
+        key = (row.scenario_id, row.strategy)
+        if key != previous_key:
+            last_published_price = None
         inputs = dict(
             base_price=row.base_price, total_time=row.total_time,
             remaining_time=row.remaining_time, stock=int(row.stock),
@@ -102,16 +108,20 @@ def validate_comparison_dataset(frame: pd.DataFrame) -> None:
             inputs["gamma"] = NONLINEAR_GAMMA
         if row.strategy == "adaptive":
             inputs["demand_level"] = row.demand
-        quote = calculate_price(**inputs)
+        quote = (historical_simulation_quote(inputs) if historical_quotes
+                 else calculate_price(**inputs, last_published_price=last_published_price))
+        price_matches = (np.isclose(quote["current_price"], row.price, rtol=1e-12, atol=1e-12)
+                         if historical_quotes else quote["current_price"] == row.price)
         if (not quote["available"]
                 or not np.isclose(quote["discount"], row.discount, rtol=1e-12, atol=1e-12)
-                or not np.isclose(quote["current_price"], row.price, rtol=1e-12, atol=1e-12)):
+                or not price_matches):
             raise ValueError(f"Recorded pricing disagrees with {row.scenario_id}/{row.strategy}.")
+        previous_key, last_published_price = key, quote["current_price"]
 
 
-def summarize_scenario_strategies(frame: pd.DataFrame) -> pd.DataFrame:
+def summarize_scenario_strategies(frame: pd.DataFrame, *, historical_quotes: bool = False) -> pd.DataFrame:
     """Return one full-precision summary per scenario and strategy."""
-    validate_comparison_dataset(frame)
+    validate_comparison_dataset(frame, historical_quotes=historical_quotes)
     summary = frame.groupby(["scenario_id", "strategy"], sort=False).agg(
         category=("category", "first"),
         initial_stock=("initial_stock", "first"),
@@ -342,20 +352,21 @@ def plot_strategy_comparison(
 def main() -> None:
     """Run the approved comparison intentionally from the command line."""
     parser = argparse.ArgumentParser(description="Compare four synthetic pricing strategies.")
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH)
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     parser.add_argument("--overwrite", action="store_true", help="Explicitly replace existing comparison outputs.")
     args = parser.parse_args()
-    csv_paths = (DEFAULT_RESULTS_DIR / "strategy_comparison.csv",
-                 DEFAULT_RESULTS_DIR / "scenario_comparison.csv")
-    png_paths = tuple(DEFAULT_RESULTS_DIR / "figures" / name for name, *_ in FIGURE_SPECS)
+    csv_paths = (args.output_dir / "strategy_comparison.csv", args.output_dir / "scenario_comparison.csv")
+    png_paths = tuple(args.output_dir / "figures" / name for name, *_ in FIGURE_SPECS)
     if not args.overwrite and any(path.exists() for path in (*csv_paths, *png_paths)):
         parser.error("Comparison output already exists. Use --overwrite to replace it.")
-    frame = load_dataset()
+    frame = load_dataset(args.dataset)
     scenarios = summarize_scenario_strategies(frame)
     strategies = compare_pricing_strategies(scenarios)
     tradeoffs = calculate_strategy_tradeoffs(strategies)
     print_strategy_comparison_report(frame, scenarios, strategies, tradeoffs)
-    exported = export_comparison_results(strategies, scenarios, overwrite=args.overwrite)
-    figures = plot_strategy_comparison(strategies, overwrite=args.overwrite)
+    exported = export_comparison_results(strategies, scenarios, args.output_dir, overwrite=args.overwrite)
+    figures = plot_strategy_comparison(strategies, args.output_dir / "figures", overwrite=args.overwrite)
     for path in (*exported, *figures):
         print(f"Saved {path} ({path.stat().st_size:,} bytes).")
 
