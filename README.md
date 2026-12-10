@@ -2,7 +2,7 @@
 
 Akhir El-Yom helps merchants price surplus products before their listings expire. This repository contains the Python pricing engine (Task 1), a synthetic 15-minute sales simulator (Task 2), and a demand model with scenario-level evaluation (Task 3). The results describe **simulated sales**, not observed customers or food safety.
 
-The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. **No HTTP API is implemented in this repository yet.** Week 1 Task 4 and Week 2 A5, B1, B2 and B5 remain separate work. [API-CONTRACT.md](API-CONTRACT.md) records the proposed integration boundary and current function behavior; it is not evidence that endpoints are running. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
+The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer. **No HTTP API is implemented in this repository yet.** Week 1 Task 4 and Week 2 A5, B2 and B5 remain separate work. [API-CONTRACT.md](API-CONTRACT.md) records the proposed integration boundary and current function behavior; it is not evidence that endpoints are running. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
 
 ## Repository layout
 
@@ -12,6 +12,7 @@ The Week 2 A1–A4 corrections are represented in the published pricing historie
 | `sales_simulator.py`, `strategy_comparison.py` | Synthetic dataset generator and paired strategy comparison |
 | `demand_model.py`, `train_demand.py`, `portable_demand.py`, `test_demand_selection.py`, `test_portable_demand.py` | Dataset checks, grouped model selection, training, portable inference and parity tests |
 | `test_published_simulation.py` | Published-price and inventory checks |
+| `price_optimizer.py`, `test_price_optimizer.py` | Week 2 B1 price search, revenue/unsold-stock balance and tests |
 | `data/published/` | Current post-A1 synthetic datasets and provenance metadata |
 | `results/published/` | Current scenario/strategy CSVs and simulated charts |
 | `models/retrained/published_*` | Small saved eight-feature Joblib models, seven-feature references, metadata and portable JSON models |
@@ -77,8 +78,31 @@ The committed `models/retrained/published_*_production_portable.json` files cont
 
 The eighth feature is an A3 investigation, not one of the instructor's seven Task 3 inputs. The simulator supplies `demand_level`; a real pre-sale backend source has not yet been defined. Do not use observed sales from the prediction interval to create it. The default `train_demand.py` dataset and default `load_demand_model()` artifact point to historical Task 3 files, so pass explicit published paths for current work. Load only trusted Joblib artifacts in a compatible Python environment.
 
+## Week 2 B1: optimize a listing price
+
+`price_optimizer.optimize_price()` tests 11 evenly spaced merchant-allowed discount rates by default, including both limits. It uses `calculate_price()` to convert each rate into a legal whole-piastre price and apply `last_published_price`, then uses the portable eight-feature model to predict sales in the upcoming 15-minute interval. Duplicate prices caused by rounding or the publication cap are evaluated once. The returned `candidates` show each price, predicted units, expected revenue, expected stock left after that interval, and score.
+
+The score is `expected_revenue - unsold_penalty_per_unit * expected_unsold_stock`. The default penalty is 25% of `base_price` per unsold unit; `unsold_penalty_fraction` and `candidate_count` are configurable implementation choices, not instructor-specified values. This score is an EGP-equivalent ranking heuristic, not realized revenue or measured waste. Stock left after one interval can still sell later. Searching a finite price grid may miss a better price between candidates, and the model has been evaluated on simulated sales only. The optimizer uses clipped `predicted_units_sold`, never the unbounded `raw_prediction`. The backend must supply the correct latest published price for the same listing to enforce no price increase, and a pre-sale `demand_level` source remains unresolved outside the simulator.
+
+Example from the repository root, using only Python's standard library at inference:
+
+```python
+from portable_demand import load_portable_model
+from price_optimizer import optimize_price
+
+model = load_portable_model("models/retrained/published_original_production_portable.json")
+result = optimize_price(
+    portable_model=model, base_price=100, total_time=10, remaining_time=5,
+    stock=10, min_discount=0.20, max_discount=0.60, category="bakery",
+    day=2, hour=12, demand_level="medium", last_published_price=None,
+)
+print(result["current_price"], result["predicted_units_sold"])
+```
+
+`last_published_price=None` means a verified first publication only. An expired or out-of-stock listing returns no price and no candidates. B1 is currently a Python function; the `/pricing/optimize` HTTP endpoint is not implemented.
+
 ## Reports, results and API documentation
 
 The [reports index](reports/README.md) identifies the three current English PDFs, the exact six-column Task 2 comparison and the 16-row Task 3 model comparison. Every current table and chart is labelled simulated with its dataset version; the Task 3 tables and charts include the source SHA-256. The previous Task 2 PDF remains under `reports/historical/`, clearly excluded from the current submission.
 
-The proposed endpoint list is `GET /health`, `POST /pricing/calculate`, `POST /pricing/predict-demand`, and `POST /pricing/simulate` for Week 1; Week 2 adds `POST /pricing/optimize`. These routes are **not implemented in this pass**. [API-CONTRACT.md](API-CONTRACT.md) documents the current Python request/response fields and backend publication responsibilities. Agree the final HTTP field names and authentication with the backend student before implementing the service.
+The proposed endpoint list is `GET /health`, `POST /pricing/calculate`, `POST /pricing/predict-demand`, and `POST /pricing/simulate` for Week 1; Week 2 adds `POST /pricing/optimize`. These routes are **not implemented yet**. [API-CONTRACT.md](API-CONTRACT.md) documents the current Python request/response fields and backend publication responsibilities. Agree the final HTTP field names and authentication with the backend student before implementing the service.

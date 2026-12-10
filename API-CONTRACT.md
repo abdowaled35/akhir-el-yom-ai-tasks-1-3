@@ -12,7 +12,7 @@ field names, authentication and error schemas must be agreed with the backend.
 | `POST /pricing/calculate` | Week 1 Task 4 / Week 2 A5 | `calculate_price()` exists; HTTP adapter not implemented |
 | `POST /pricing/predict-demand` | Week 1 Task 4 / Week 2 A5 | `predict_demand()` exists; HTTP adapter not implemented |
 | `POST /pricing/simulate` | Week 1 Task 4 | Dataset generator exists; HTTP request schema not yet agreed |
-| `POST /pricing/optimize` | Week 2 B1 | Optimizer and HTTP route not implemented |
+| `POST /pricing/optimize` | Week 2 B1 | `optimize_price()` exists; HTTP adapter not implemented |
 
 ## Publishing a listing price (A1)
 
@@ -136,3 +136,25 @@ planned HTTP response contract, not an implemented or tested HTTP endpoint.
 The synthetic simulator supplies `demand_level` in the current experiments.
 A reliable real pre-sale source for it has not yet been defined with the
 backend. Do not derive it from sales in the interval being predicted.
+
+## B1 price optimizer function for the future HTTP adapter
+
+`price_optimizer.optimize_price()` accepts the pricing fields `base_price`,
+`total_time`, `remaining_time`, `stock`, `min_discount`, `max_discount` and
+`last_published_price`, plus the model inputs `category`, UTC `day`, UTC `hour`
+and pre-sale `demand_level`. It also takes a loaded portable model and optional
+`candidate_count` (default 11) and `unsold_penalty_fraction` (default 0.25).
+Those defaults and the score are implementation decisions, not values from the
+supervisor's task sheet. The backend must provide an authoritative
+`last_published_price`; JSON `null` means a verified first publication.
+
+The function returns `strategy: "ml_optimized"`, `current_price`, effective
+`discount`, `predicted_units_sold`, `expected_revenue`,
+`expected_unsold_stock`, `score`, `reason`, `available`, and the evaluated
+`candidates`. Prices obey merchant bounds and the previous-price cap.
+`expected_unsold_stock` means stock predicted to remain after one 15-minute
+interval; it is not expired waste. `predicted_units_sold` is stock-clipped.
+An unavailable listing has `current_price: null`, `discount: null`, and no
+candidates. The future HTTP request and response schema still needs agreement
+with the backend; this section describes the implemented Python function, not
+an active endpoint.
