@@ -82,7 +82,9 @@ The eighth feature is an A3 investigation, not one of the instructor's seven Tas
 
 `price_optimizer.optimize_price()` tests 11 evenly spaced merchant-allowed discount rates by default, including both limits. It uses `calculate_price()` to convert each rate into a legal whole-piastre price and apply `last_published_price`, then uses the portable eight-feature model to predict sales in the upcoming 15-minute interval. Duplicate prices caused by rounding or the publication cap are evaluated once. The returned `candidates` show each price, predicted units, expected revenue, expected stock left after that interval, and score.
 
-The score is `expected_revenue - unsold_penalty_per_unit * expected_unsold_stock`. The default penalty is 25% of `base_price` per unsold unit; `unsold_penalty_fraction` and `candidate_count` are configurable implementation choices, not instructor-specified values. This score is an EGP-equivalent ranking heuristic, not realized revenue or measured waste. Stock left after one interval can still sell later. Searching a finite price grid may miss a better price between candidates, and the model has been evaluated on simulated sales only. The optimizer uses clipped `predicted_units_sold`, never the unbounded `raw_prediction`. The backend must supply the correct latest published price for the same listing to enforce no price increase, and a pre-sale `demand_level` source remains unresolved outside the simulator.
+The score is `expected_revenue - unsold_penalty_per_unit * expected_unsold_stock`. The penalty per unit is `base_price * unsold_penalty_fraction * (0.5 + 0.5 * elapsed_fraction)`, where `elapsed_fraction = (total_time - remaining_time) / total_time`. With the default `unsold_penalty_fraction=0.40`, it rises from 20% of the original price at listing start toward 40% near expiry. This time weighting, the fraction and the 11-price grid are documented heuristics, not instructor-specified values or fitted parameters. The score is an EGP-equivalent ranking heuristic, not realized revenue or measured waste. Stock left after one interval can still sell later. Searching a finite price grid may miss a better price between candidates, and the model has been evaluated on simulated sales only. The optimizer uses clipped `predicted_units_sold`, never the unbounded `raw_prediction`.
+
+Each call makes **one 15-minute forecast**. The function is stateless and does not schedule its own next call. For repeated repricing, the backend must call it again every 15 minutes while the listing is available, with updated `stock`, `remaining_time`, `day`, `hour`, pre-sale `demand_level` and the authoritative `last_published_price`; the backend must atomically publish the accepted price. This repeated-call workflow is not implemented by a running service yet. Without those calls, B1 remains a one-step decision. There is no `unit_cost` input or cost floor: merchant discount limits are the only lower-price constraint, so an allowed price could be below the merchant's actual cost. A real pre-sale `demand_level` source also remains unresolved outside the simulator.
 
 Example from the repository root, using only Python's standard library at inference:
 
@@ -99,7 +101,7 @@ result = optimize_price(
 print(result["current_price"], result["predicted_units_sold"])
 ```
 
-`last_published_price=None` means a verified first publication only. An expired or out-of-stock listing returns no price and no candidates. B1 is currently a Python function; the `/pricing/optimize` HTTP endpoint is not implemented.
+`last_published_price=None` means a verified first publication only. An expired or out-of-stock listing returns no price and no candidates. B1 is currently a Python function; the `/pricing/optimize` HTTP endpoint and 15-minute scheduling are not implemented.
 
 ## Reports, results and API documentation
 

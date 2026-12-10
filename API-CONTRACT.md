@@ -143,14 +143,20 @@ backend. Do not derive it from sales in the interval being predicted.
 `total_time`, `remaining_time`, `stock`, `min_discount`, `max_discount` and
 `last_published_price`, plus the model inputs `category`, UTC `day`, UTC `hour`
 and pre-sale `demand_level`. It also takes a loaded portable model and optional
-`candidate_count` (default 11) and `unsold_penalty_fraction` (default 0.25).
-Those defaults and the score are implementation decisions, not values from the
-supervisor's task sheet. The backend must provide an authoritative
+`candidate_count` (default 11) and `unsold_penalty_fraction` (default 0.40).
+The score is expected next-interval revenue minus a penalty for predicted
+stock left after that interval. The penalty per unit is `base_price *
+unsold_penalty_fraction * (0.5 + 0.5 * elapsed_fraction)`; it rises as expiry
+approaches. These values and this time-weighting are implementation decisions,
+not values from the supervisor's task sheet. There is no cost-floor input;
+merchant discount limits alone may allow a price below the merchant's cost.
+The backend must provide an authoritative
 `last_published_price`; JSON `null` means a verified first publication.
 
 The function returns `strategy: "ml_optimized"`, `current_price`, effective
 `discount`, `predicted_units_sold`, `expected_revenue`,
-`expected_unsold_stock`, `score`, `reason`, `available`, and the evaluated
+`expected_unsold_stock`, `score`, `prediction_interval_minutes`, `reason`,
+`available`, and the evaluated
 `candidates`. Prices obey merchant bounds and the previous-price cap.
 `expected_unsold_stock` means stock predicted to remain after one 15-minute
 interval; it is not expired waste. `predicted_units_sold` is stock-clipped.
@@ -158,3 +164,7 @@ An unavailable listing has `current_price: null`, `discount: null`, and no
 candidates. The future HTTP request and response schema still needs agreement
 with the backend; this section describes the implemented Python function, not
 an active endpoint.
+
+Each call forecasts one 15-minute interval. Repricing every 15 minutes requires
+the backend to call the function again with updated listing state and the last
+published price; no scheduler or repeated-call service exists in this repo.

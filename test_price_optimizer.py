@@ -10,6 +10,7 @@ from pricing_engine import PricingBoundsNotApplicable
 
 
 MODEL_PATH = Path(__file__).resolve().parent / "models/retrained/published_original_production_portable.json"
+CAIRO_MODEL_PATH = Path(__file__).resolve().parent / "models/retrained/published_cairo_production_portable.json"
 
 
 class PriceOptimizerTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class PriceOptimizerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.production_model = load_portable_model(MODEL_PATH)
+        cls.cairo_model = load_portable_model(CAIRO_MODEL_PATH)
         cls.simple_model = dict(cls.production_model)
         cls.simple_model["coefficients"] = [0.0] * len(cls.production_model["coefficients"])
         cls.simple_model["coefficients"][0] = -0.025
@@ -35,14 +37,15 @@ class PriceOptimizerTests(unittest.TestCase):
 
     def test_revenue_and_unsold_stock_change_the_selected_price(self):
         revenue_only = self.optimize(unsold_penalty_fraction=0.0)
-        balanced = self.optimize(unsold_penalty_fraction=0.25)
+        balanced = self.optimize(unsold_penalty_fraction=0.40)
         self.assertEqual([item["current_price"] for item in balanced["candidates"]], [80.0, 60.0, 40.0])
         self.assertEqual(revenue_only["current_price"], 60.0)
         self.assertEqual(balanced["current_price"], 40.0)
         self.assertEqual(balanced["predicted_units_sold"], 2.0)
         self.assertEqual(balanced["expected_revenue"], 80.0)
         self.assertEqual(balanced["expected_unsold_stock"], 8.0)
-        self.assertEqual(balanced["score"], -120.0)
+        self.assertEqual(balanced["unsold_penalty_per_unit"], 30.0)
+        self.assertEqual(balanced["score"], -160.0)
         for item in balanced["candidates"]:
             self.assertLessEqual(item["predicted_units_sold"], self.inputs["stock"])
             self.assertAlmostEqual(item["expected_revenue"], item["current_price"] * item["predicted_units_sold"])
@@ -108,6 +111,33 @@ class PriceOptimizerTests(unittest.TestCase):
                 self.assertLessEqual(candidate["discount"] - 1e-12, self.inputs["max_discount"])
                 self.assertGreaterEqual(candidate["predicted_units_sold"], 0.0)
                 self.assertLessEqual(candidate["predicted_units_sold"], self.inputs["stock"])
+
+    def test_high_stock_early_keeps_the_highest_legal_price(self):
+        for model in (self.production_model, self.cairo_model):
+            with self.subTest(dataset=model["dataset_path"]):
+                result = self.optimize(
+                    portable_model=model, category="fruits", stock=40,
+                    remaining_time=10.0, candidate_count=11,
+                )
+                self.assertEqual(result["current_price"], 80.0)
+                self.assertAlmostEqual(result["discount"], self.inputs["min_discount"])
+
+    def test_high_stock_near_expiry_marks_down_on_repricing(self):
+        for model in (self.production_model, self.cairo_model):
+            with self.subTest(dataset=model["dataset_path"]):
+                common = dict(portable_model=model, category="fruits", stock=40, candidate_count=11)
+                early = self.optimize(**common, remaining_time=10.0)
+                next_interval = self.optimize(
+                    **common, remaining_time=9.75, last_published_price=early["current_price"]
+                )
+                near_expiry = self.optimize(
+                    **common, remaining_time=0.25, last_published_price=next_interval["current_price"]
+                )
+                self.assertLessEqual(next_interval["current_price"], early["current_price"])
+                self.assertLess(near_expiry["current_price"], early["current_price"])
+                self.assertLessEqual(near_expiry["current_price"], next_interval["current_price"])
+                self.assertGreater(near_expiry["unsold_penalty_per_unit"], early["unsold_penalty_per_unit"])
+                self.assertEqual(near_expiry["prediction_interval_minutes"], 15)
 
 
 if __name__ == "__main__":

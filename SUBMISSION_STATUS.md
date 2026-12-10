@@ -7,7 +7,7 @@ This status refers to the code and artifacts in this repository. The sales data,
 - Week 1 Tasks 1–3: pricing engine with four strategies; synthetic sales generator with more than 10,000 observations; scenario-separated demand-model training and MAE/RMSE evaluation; paired strategy results and graphs.
 - Week 1 Task 5 repository materials: code, generator, current post-A1 datasets/results, pinned core requirements, setup instructions, reports and more than 15 pricing tests. Run `python -m unittest discover -v` for the full test suite.
 - Week 2 A1–A4 corrections: no increase in a published listing price when demand changes, varied simulator inputs and Cairo peak experiment, baseline/LR/DT/RF comparison, and repeatable grouped model selection with source metadata.
-- Week 2 B1 Python optimizer: evaluates allowed prices with the portable demand model, balances expected next-interval revenue and unsold stock, and checks merchant bounds and the prior published price. The HTTP route is pending.
+- Week 2 B1 Python optimizer: evaluates allowed prices with the portable demand model, balances expected next-interval revenue and unsold stock with a time-weighted penalty, and checks merchant bounds and the prior published price. The HTTP route and automatic 15-minute repricing are pending; no cost floor is available without merchant cost data.
 - The three current case studies and their source-provenance tables are indexed in `reports/README.md`.
 
 ## Incomplete or outside this submission

@@ -21,9 +21,9 @@ def optimize_price(
     demand_level: str,
     last_published_price: float | None = None,
     candidate_count: int = 11,
-    unsold_penalty_fraction: float = 0.25,
+    unsold_penalty_fraction: float = 0.40,
 ) -> dict:
-    """Maximize expected revenue less a stated penalty for stock unsold after 15 minutes.
+    """Balance next-interval revenue and unsold stock with rising expiry urgency.
 
     The caller supplies the current listing's authoritative last published price.
     The demand model predicts fractional expected units, not actual sales or waste.
@@ -50,7 +50,9 @@ def optimize_price(
         category=category, stock=stock, remaining_time=remaining_time,
         day=day, hour=hour, demand_level=demand_level,
     )
-    penalty_per_unit = base_price * unsold_penalty_fraction
+    elapsed_fraction = (total_time - remaining_time) / total_time
+    urgency_multiplier = 0.5 + 0.5 * elapsed_fraction
+    penalty_per_unit = base_price * unsold_penalty_fraction * urgency_multiplier
     if not isfinite(penalty_per_unit):
         raise ValueError("unsold_penalty_fraction produces a non-finite penalty.")
     if not first_quote["available"]:
@@ -59,7 +61,9 @@ def optimize_price(
             "strategy": "ml_optimized", "available": False, "reason": first_quote["reason"],
             "predicted_units_sold": 0.0, "expected_revenue": 0.0,
             "expected_unsold_stock": stock, "score": None,
-            "unsold_penalty_per_unit": penalty_per_unit, "candidates": [],
+            "unsold_penalty_per_unit": penalty_per_unit,
+            "prediction_interval_minutes": first_prediction["prediction_interval_minutes"],
+            "candidates": [],
         }
 
     candidates = []
@@ -92,5 +96,7 @@ def optimize_price(
     best = max(candidates, key=lambda item: (item["score"], item["expected_revenue"], -item["current_price"]))
     return {
         "original_price": base_price, "strategy": "ml_optimized", "available": True,
-        **best, "unsold_penalty_per_unit": penalty_per_unit, "candidates": candidates,
+        **best, "unsold_penalty_per_unit": penalty_per_unit,
+        "prediction_interval_minutes": first_prediction["prediction_interval_minutes"],
+        "candidates": candidates,
     }
