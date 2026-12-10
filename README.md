@@ -34,6 +34,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8001
 ```
 
+If the virtual environment is activated, use the Week 2 integration commands directly:
+
+```powershell
+pip install -r requirements.txt
+uvicorn main:app --port 8001
+```
+
 Open `http://127.0.0.1:8001/docs` for the documented request and response examples. Set `AI_MODEL_JSON_PATH` to another trusted portable JSON file if needed; relative paths resolve from the repository root. The default is the published original dataset's production model. The service needs no database, token or Joblib file. Its `GET /health` route confirms the JSON model loaded and reports the source dataset SHA-256.
 
 For training and the full test suite, use Python 3.12.10 to load the committed Joblib artifacts: their audit loader checks the Python patch version and pinned scientific packages. Install the development dependencies, then run the tests:
