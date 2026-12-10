@@ -1,7 +1,25 @@
-"""Shared input validation and product availability for Akhir El-Yom."""
+"""Pricing strategies and publication of merchant-bounded EGP unit prices."""
 
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 from math import isfinite
 from sys import float_info
+
+CENT = Decimal("0.01")
+
+
+class PricingBoundsNotApplicable(ValueError):
+    """No whole-piastre price satisfies the merchant bounds and supplied price cap."""
+
+
+def _validate_last_price(value: float | None) -> None:
+    if value is None:
+        return
+    _validate_number("last_published_price", value)
+    if not 0 <= value <= float_info.max:
+        raise ValueError("last_published_price must be nonnegative and within finite float range.")
+    _, denominator = Decimal(str(value)).as_integer_ratio()
+    if 100 % denominator:
+        raise ValueError("last_published_price must be an amount in whole piastres.")
 
 
 def _validate_number(field: str, value: float) -> None:
@@ -24,6 +42,7 @@ def validate_inputs(
     demand_level: str | None = None,
     gamma: float | None = None,
     fixed_discount_rate: float | None = None,
+    last_published_price: float | None = None,
 ) -> None:
     """Validate one pricing request and raise ValueError on the first invalid field."""
     _validate_number("base_price", base_price)
@@ -44,6 +63,7 @@ def validate_inputs(
             raise ValueError(f"{field} must be between 0 and 1 inclusive.")
     if min_discount > max_discount:
         raise ValueError("min_discount must not exceed max_discount.")
+    _validate_last_price(last_published_price)
 
     if not isinstance(strategy, str) or strategy not in ("fixed", "linear", "nonlinear", "adaptive"):
         raise ValueError("strategy must be fixed, linear, nonlinear, or adaptive.")
@@ -132,6 +152,51 @@ def adaptive_discount(
     return nonlinear_discount(total_time, remaining_time, min_discount, max_discount, gamma)
 
 
+def strategy_discount(
+    strategy: str, total_time: float, remaining_time: float, min_discount: float,
+    max_discount: float, demand_level: str | None, gamma: float | None,
+    fixed_discount_rate: float | None,
+) -> float:
+    """Select the raw discount for a validated, available listing."""
+    if strategy == "fixed":
+        return fixed_discount(min_discount, max_discount, fixed_discount_rate)
+    if strategy == "linear":
+        return linear_discount(total_time, remaining_time, min_discount, max_discount)
+    if strategy == "nonlinear":
+        return nonlinear_discount(total_time, remaining_time, min_discount, max_discount, gamma)
+    return adaptive_discount(total_time, remaining_time, min_discount, max_discount, demand_level)
+
+
+def _publish_price(
+    base_price: float, raw_discount: float, min_discount: float, max_discount: float,
+    last_published_price: float | None,
+) -> tuple[float, float, str | None]:
+    """Choose a legal cent price, then derive the discount actually offered."""
+    base, raw, low, high = (Decimal(str(x)) for x in (base_price, raw_discount, min_discount, max_discount))
+    with localcontext() as ctx:
+        # Keep decimal bounds exact even for very small discounts or large integer inputs.
+        scale = max(0, *(-x.as_tuple().exponent for x in (raw, low, high)))
+        ctx.prec = max(34, len(base.as_tuple().digits), base.adjusted() + 4) + scale + 4
+        floor = (base * (1 - high)).quantize(CENT, rounding=ROUND_CEILING)
+        ceiling = (base * (1 - low)).quantize(CENT, rounding=ROUND_FLOOR)
+        if floor > ceiling:
+            raise PricingBoundsNotApplicable("Merchant discount limits contain no whole-piastre price.")
+        rounded = (base * (1 - raw)).quantize(CENT, rounding=ROUND_HALF_UP)
+        price = min(ceiling, max(floor, rounded))
+        adjustment = None
+        if last_published_price is not None:
+            previous = Decimal(str(last_published_price))
+            if previous < floor:
+                raise PricingBoundsNotApplicable("last_published_price is below the current merchant price floor.")
+            if price > previous:
+                price = previous
+                adjustment = "capped_by_last_published_price"
+        result = float(price)
+        if Decimal(str(result)) != price:
+            raise ValueError("current_price cannot be represented at piastre precision in the JSON response.")
+        return result, float((base - price) / base), adjustment
+
+
 def calculate_price(
     *,
     base_price: float,
@@ -144,13 +209,14 @@ def calculate_price(
     demand_level: str | None = None,
     gamma: float | None = None,
     fixed_discount_rate: float | None = None,
+    last_published_price: float | None = None,
 ) -> dict:
-    """Return the unit price and discount, or the reason a product is unavailable."""
+    """Publish a unit price using the last published price of this listing, if any."""
     validate_inputs(
         base_price=base_price, total_time=total_time, remaining_time=remaining_time,
         stock=stock, min_discount=min_discount, max_discount=max_discount,
         strategy=strategy, demand_level=demand_level, gamma=gamma,
-        fixed_discount_rate=fixed_discount_rate,
+        fixed_discount_rate=fixed_discount_rate, last_published_price=last_published_price,
     )
     # Python integers can exceed the range of the floating-point pricing formula.
     for field, value in (("base_price", base_price), ("total_time", total_time), ("gamma", gamma)):
@@ -158,24 +224,15 @@ def calculate_price(
             raise ValueError(f"{field} exceeds the finite float range.")
 
     reason = get_unavailability_reason(remaining_time, stock)
-    discount = current_price = None
+    discount = current_price = adjustment = None
     if reason is None:
-        if strategy == "fixed":
-            discount = fixed_discount(min_discount, max_discount, fixed_discount_rate)
-        elif strategy == "linear":
-            discount = linear_discount(total_time, remaining_time, min_discount, max_discount)
-        elif strategy == "nonlinear":
-            discount = nonlinear_discount(total_time, remaining_time, min_discount, max_discount, gamma)
-        else:
-            discount = adaptive_discount(total_time, remaining_time, min_discount, max_discount, demand_level)
-
-        if not min_discount <= discount <= max_discount:
+        raw = strategy_discount(strategy, total_time, remaining_time, min_discount, max_discount,
+                                demand_level, gamma, fixed_discount_rate)
+        if not min_discount <= raw <= max_discount:
             raise ValueError("Calculated discount is outside the merchant discount limits.")
-        current_price = base_price * (1.0 - discount)
-        minimum_price = base_price * (1.0 - max_discount)
-        maximum_price = base_price * (1.0 - min_discount)
-        if not isfinite(current_price) or not minimum_price <= current_price <= maximum_price:
-            raise ValueError("Calculated price is nonfinite or outside the merchant price limits.")
+        current_price, discount, adjustment = _publish_price(
+            base_price, raw, min_discount, max_discount, last_published_price
+        )
 
     return {
         "original_price": base_price,
@@ -183,5 +240,5 @@ def calculate_price(
         "discount": discount,
         "strategy": strategy,
         "available": reason is None,
-        "reason": reason,
+        "reason": reason if reason is not None else adjustment,
     }

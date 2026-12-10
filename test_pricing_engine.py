@@ -3,6 +3,8 @@
 import json
 import math
 import unittest
+from decimal import Decimal
+from random import Random
 from unittest.mock import DEFAULT, patch
 
 import pricing_engine
@@ -65,7 +67,8 @@ class PricingEngineTests(unittest.TestCase):
         self.assert_quote(0.59, 41, remaining_time=0.25)
 
     def test_nonlinear_gamma_half(self):
-        self.assert_quote(0.482842712474619, 51.7157287525381, strategy="nonlinear", gamma=0.5)
+        self.assert_quote(0.4828, 51.72, strategy="nonlinear", gamma=0.5)
+        self.assertAlmostEqual(pricing_engine.nonlinear_discount(10, 5, .2, .6, .5), .482842712474619)
 
     def test_nonlinear_gamma_one_matches_linear(self):
         for hours, discount, price in ((10, 0.20, 80), (5, 0.40, 60), (0.25, 0.59, 41)):
@@ -77,7 +80,7 @@ class PricingEngineTests(unittest.TestCase):
         self.assert_quote(0.30, 70, strategy="nonlinear", gamma=2)
 
     def test_adaptive_low_demand(self):
-        self.assert_quote(0.482842712474619, 51.7157287525381, strategy="adaptive", demand_level="low")
+        self.assert_quote(0.4828, 51.72, strategy="adaptive", demand_level="low")
 
     def test_adaptive_medium_demand(self):
         self.assert_quote(0.40, 60, strategy="adaptive", demand_level="medium")
@@ -104,12 +107,85 @@ class PricingEngineTests(unittest.TestCase):
                 ]
                 self.assertEqual(rates, sorted(rates))
 
-    def test_rising_demand_can_raise_the_price_as_expiry_approaches(self):
-        earlier = self.quote(strategy="adaptive", demand_level="low", remaining_time=5)
-        later = self.quote(strategy="adaptive", demand_level="high", remaining_time=4)
-        self.assertAlmostEqual(earlier["current_price"], 51.7157287525381, places=10)
-        self.assertAlmostEqual(later["current_price"], 65.60)
-        self.assertGreater(later["current_price"], earlier["current_price"])
+    def test_published_price_when_demand_rises_in_scenario_s00001(self):
+        listing = dict(strategy="adaptive", base_price=22.04, total_time=3.75, min_discount=.14, max_discount=.46)
+        earlier = self.quote(**listing, remaining_time=2, demand_level="medium")
+        later = dict(**listing, remaining_time=1.75, demand_level="high")
+        self.assertEqual(earlier["current_price"], 15.66)
+        first_quote = self.quote(**later, last_published_price=None)
+        self.assertEqual(first_quote["current_price"], 16.95)
+        self.assertIsNone(first_quote["reason"])
+        quote = self.quote(**later, last_published_price=earlier["current_price"])
+        self.assertEqual(quote["current_price"], 15.66)
+        self.assertAlmostEqual(quote["discount"], 1 - 15.66 / 22.04)
+        self.assertTrue(quote["available"])
+        self.assertEqual(quote["reason"], "capped_by_last_published_price")
+
+    def test_first_equal_and_falling_prices_have_no_cap_reason(self):
+        for previous in (None, 60, 70):
+            with self.subTest(previous=previous):
+                result = self.quote(last_published_price=previous)
+                self.assertEqual(result["current_price"], 60)
+                self.assertIsNone(result["reason"])
+
+    def test_zero_published_price_is_valid(self):
+        self.assert_quote(1.0, 0, max_discount=1, last_published_price=0)
+
+    def test_switching_strategies_keeps_the_history_of_the_same_listing(self):
+        previous = self.quote(strategy="adaptive", demand_level="low")["current_price"]
+        for options in STRATEGY_OPTIONS:
+            with self.subTest(strategy=options["strategy"]):
+                result = self.quote(**options, remaining_time=4, last_published_price=previous)
+                self.assertEqual(result["current_price"], previous)
+                self.assertEqual(result["reason"], "capped_by_last_published_price")
+
+    def test_history_must_be_a_nonnegative_finite_whole_piastre_amount(self):
+        for value in (-.01, .001, True, "15.66", math.inf, math.nan, 10**400):
+            with self.subTest(previous=value):
+                self.assert_invalid("last_published_price", last_published_price=value)
+
+    def test_round_half_up_and_round_toward_feasible_merchant_limits(self):
+        self.assert_quote(.49, .51, strategy="fixed", base_price=1, min_discount=0,
+                          max_discount=1, fixed_discount_rate=.495)
+        for rate, price in ((.25, .75), (.50, .51)):
+            self.assert_quote(1 - price / 1.01, price, strategy="fixed", base_price=1.01,
+                              min_discount=.25, max_discount=.50, fixed_discount_rate=rate)
+
+    def test_inapplicable_pricing_bounds_do_not_publish_a_price(self):
+        for changes in (dict(last_published_price=39.99),
+                        dict(base_price=1.01, min_discount=.5, max_discount=.5)):
+            with self.subTest(changes=changes), self.assertRaises(pricing_engine.PricingBoundsNotApplicable):
+                self.quote(**changes)
+        self.assert_unavailable("expired", remaining_time=0, last_published_price=0)
+        self.assert_unavailable("out_of_stock", stock=0, last_published_price=0)
+
+    def test_random_published_sequences_for_every_strategy(self):
+        rng = Random(42)
+        for strategy in ("fixed", "linear", "nonlinear", "adaptive"):
+            for _ in range(25):
+                base = Decimal(rng.randint(500, 25000)) / 100
+                low = Decimal(rng.randint(0, 25)) / 100
+                high = Decimal(rng.randint(35, 100)) / 100
+                previous = None
+                for quarter in range(40, 0, -1):
+                    options = {}
+                    if strategy == "adaptive":
+                        options["demand_level"] = rng.choice(("low", "medium", "high"))
+                    elif strategy == "nonlinear":
+                        options["gamma"] = rng.choice((.5, 1, 2))
+                    elif strategy == "fixed":
+                        options["fixed_discount_rate"] = rng.uniform(float(low), float(high))
+                    quote = self.quote(strategy=strategy, remaining_time=quarter / 4, stock=rng.randint(1, 50),
+                                       base_price=float(base), min_discount=float(low), max_discount=float(high),
+                                       last_published_price=previous, **options)
+                    price = Decimal(str(quote["current_price"]))
+                    self.assertEqual(price, price.quantize(Decimal(".01")))
+                    self.assertLessEqual(base * (1 - high), price)
+                    self.assertLessEqual(price, base * (1 - low))
+                    self.assertEqual(quote["discount"], float((base - price) / base))
+                    if previous is not None:
+                        self.assertLessEqual(quote["current_price"], previous)
+                    previous = quote["current_price"]
 
     # B. Shared validation and strategy-specific parameters
     def test_negative_original_price(self):
