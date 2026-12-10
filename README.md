@@ -13,7 +13,7 @@ The Week 2 A1–A4 corrections are represented in the published pricing historie
 | `demand_model.py`, `train_demand.py`, `portable_demand.py`, `test_demand_selection.py`, `test_portable_demand.py` | Dataset checks, grouped model selection, training, portable inference and parity tests |
 | `test_published_simulation.py` | Published-price and inventory checks |
 | `price_optimizer.py`, `test_price_optimizer.py` | Week 2 B1 price search, revenue/unsold-stock balance and tests |
-| `b2_comparison.py`, `test_b2_comparison.py` | Week 2 B2 paired five-strategy comparison and regression tests |
+| `b2_comparison.py`, `b2_sensitivity.py`, related tests | Week 2 B2 paired five-strategy comparison, penalty sensitivity and regression checks |
 | `main.py`, `test_api.py`, `API-CONTRACT.md` | Four Week 2 A5 HTTP routes, TestClient checks and their contract |
 | `requirements.txt`, `requirements-dev.txt` | API-only runtime packages and full training/test packages |
 | `data/published/` | Current post-A1 synthetic datasets and provenance metadata |
@@ -133,7 +133,7 @@ After installing `requirements-dev.txt`, reproduce the simulated five-strategy t
 python b2_comparison.py --scenario-count 240 --seed 2027 --output-dir results/b2 --overwrite
 ```
 
-The `2027` evaluation seed differs from the published training simulation's `42`. The [B2 comparison report](reports/Week_2_B2_Strategy_Comparison.md) explains the same-scenario method, metrics and observed revenue/waste trade-off. These are simulated outcomes, not measured merchant performance.
+The `2027` evaluation seed differs from the published training simulation's `42`. The [B2 comparison report](reports/Week_2_B2_Strategy_Comparison.md) explains the same-scenario method, metrics and observed revenue/waste trade-off. It also includes a reproducible penalty sensitivity sweep (0%, 10%, 20%, 30%, 40%) using `python b2_sensitivity.py --scenario-count 240 --seed 2027 --output-dir results/b2 --overwrite`. These are simulated outcomes, not measured merchant performance; without `unit_cost`, revenue and waste cannot determine profit.
 
 ## Reports, results and API documentation
 

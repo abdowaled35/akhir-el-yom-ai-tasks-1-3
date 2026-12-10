@@ -10,4 +10,4 @@ Task 2's [six-column strategy table](Task_2_Strategy_Comparison.csv) has a [data
 
 Only the three case studies above are current deliverables. Older PDFs under `output/pdf/` and earlier `results/a3/` and `results/a4/` comparisons include historical pre-A1 work. The prior Task 2 report is retained separately under [historical](historical/) with a clear label.
 
-Week 2 B2 has a separate [five-strategy simulated comparison](Week_2_B2_Strategy_Comparison.md) with its [CSV and PNG figures](../results/b2/). It extends the Task 2 experiment; the three Task 1–3 case-study PDFs above are unchanged.
+Week 2 B2 has a separate [five-strategy simulated comparison and penalty sensitivity analysis](Week_2_B2_Strategy_Comparison.md) with its [CSV and PNG figures](../results/b2/). It extends the Task 2 experiment; the three Task 1–3 case-study PDFs above are unchanged.
