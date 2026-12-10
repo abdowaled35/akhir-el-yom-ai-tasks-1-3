@@ -22,7 +22,7 @@ The root `data/synthetic_sales.csv`, root `results/` comparison, `models/demand_
 
 ## Setup from a fresh clone
 
-Use Python 3.12. In PowerShell, from the repository root:
+Use Python 3.12.10 to load the committed model artifacts: their loader checks the Python patch version as well as the pinned scientific packages. In PowerShell, from the repository root:
 
 ```powershell
 python -m venv .venv
@@ -32,6 +32,8 @@ python -m venv .venv
 ```
 
 On macOS/Linux, use `python3.12 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`. `requirements.txt` pins the six third-party packages imported by the project code; pip installs their transitive dependencies. No database, credentials, backend or API service is needed for Tasks 1–3.
+
+If your Python 3.12 patch version differs from 3.12.10, regenerate the models using the training commands below before loading them. The dataset generator and test suite do not require the saved Joblib files.
 
 Activate the virtual environment before using the plain `python` commands below, or replace `python` with the environment's interpreter path shown above. On PowerShell the activation command is `.\.venv\Scripts\Activate.ps1`; if local execution policy prevents activation, use the interpreter path directly.
 
