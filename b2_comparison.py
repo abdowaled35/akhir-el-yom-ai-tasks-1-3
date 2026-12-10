@@ -63,9 +63,11 @@ def adaptive(snapshot: PricingSnapshot) -> float:
     return _rule_price(snapshot, "adaptive")
 
 
-def ml_based(snapshot: PricingSnapshot) -> float:
-    """Return the existing optimizer's price using the portable JSON demand model."""
+def optimized_price(snapshot: PricingSnapshot, penalty_fraction: float | None = None) -> float:
+    """Return the existing optimizer price, optionally varying its penalty for analysis."""
     listing = snapshot.scenario
+    penalty_option = ({} if penalty_fraction is None
+                      else {"unsold_penalty_fraction": penalty_fraction})
     result = optimize_price(
         portable_model=snapshot.portable_model,
         base_price=listing.base_price, total_time=listing.total_time,
@@ -74,10 +76,16 @@ def ml_based(snapshot: PricingSnapshot) -> float:
         category=listing.category, day=snapshot.timestamp.weekday(),
         hour=snapshot.timestamp.hour, demand_level=snapshot.demand_level,
         last_published_price=snapshot.last_published_price,
+        **penalty_option,
     )
     if not result["available"]:
         raise RuntimeError("ml_based returned no price for an available interval.")
     return result["current_price"]
+
+
+def ml_based(snapshot: PricingSnapshot) -> float:
+    """Return the existing optimizer's default price using the JSON demand model."""
+    return optimized_price(snapshot)
 
 
 PRICE_STRATEGIES = {
