@@ -1,18 +1,44 @@
-# AI API contract — proposed integration, no service implemented
+# AI API contract — independent FastAPI service
 
-This repository currently exposes Python functions, not running HTTP endpoints. The
-following routes are required or planned by the project tasks and remain to be
-implemented in the separate API pass. The request and response details below
-describe the existing functions and the proposed backend boundary; final HTTP
-field names, authentication and error schemas must be agreed with the backend.
+Run `python -m uvicorn main:app --host 127.0.0.1 --port 8001` after installing
+`requirements.txt`. Four Week 2 routes are implemented and documented at
+`/docs`; they use the portable JSON production model and no database or
+Joblib runtime. Backend integration remains separate work.
 
 | Route | Project task | Current status |
 | --- | --- | --- |
-| `GET /health` | Week 1 Task 4 / Week 2 A5 | Not implemented |
-| `POST /pricing/calculate` | Week 1 Task 4 / Week 2 A5 | `calculate_price()` exists; HTTP adapter not implemented |
-| `POST /pricing/predict-demand` | Week 1 Task 4 / Week 2 A5 | `predict_demand()` exists; HTTP adapter not implemented |
+| `GET /health` | Week 1 Task 4 / Week 2 A5 | Implemented; confirms JSON model loaded |
+| `POST /pricing/calculate` | Week 1 Task 4 / Week 2 A5 | Implemented over `calculate_price()` |
+| `POST /pricing/predict-demand` | Week 1 Task 4 / Week 2 A5 | Implemented over portable JSON inference |
 | `POST /pricing/simulate` | Week 1 Task 4 | Dataset generator exists; HTTP request schema not yet agreed |
-| `POST /pricing/optimize` | Week 2 B1 | `optimize_price()` exists; HTTP adapter not implemented |
+| `POST /pricing/optimize` | Week 2 B1 / A5 | Implemented over `optimize_price()` |
+
+All time inputs in this API are **hours**, including `total_time` and
+`remaining_time`. `day` is the UTC weekday with Monday=0; `hour` is the UTC hour.
+Discounts are fractions from 0 to 1. Request models reject extra fields and
+implicit boolean/string-to-number conversion. `GET /health` has no request body
+and returns `status: "ok"`, `model_loaded: true`, and the model dataset SHA-256.
+Set `AI_MODEL_JSON_PATH` to a trusted JSON model path to select another model;
+relative paths resolve from the repository root. Startup fails if it cannot load.
+The service permits browser requests from `http://localhost:3000` and
+`http://127.0.0.1:3000` through CORS.
+
+## Category mapping at the HTTP boundary
+
+`category` is a string in `/pricing/predict-demand` and `/pricing/optimize`.
+The only mappings currently approved are:
+
+| Incoming category | Model one-hot category |
+| --- | --- |
+| `bakery` | `bakery` |
+| `dairy` | `dairy` |
+| `fruits` | `fruits` |
+| `meals` | `meals` |
+
+`CATEGORY_TO_MODEL` in `main.py` is the source of truth. Unknown names return
+HTTP `422` with the accepted names; they are never silently encoded as all-zero
+one-hot values. Add a backend alias only when its meaning matches an existing
+model category. A genuinely new category needs new data and model review.
 
 ## Publishing a listing price (A1)
 
@@ -25,7 +51,7 @@ each time that listing is repriced, including when demand or strategy changes.
 | Field | Value |
 | --- | --- |
 | `base_price` | Original unit price in EGP, greater than zero. |
-| `total_time`, `remaining_time` | Listing duration and remaining time in hours. Convert expired timestamps to zero. |
+| `total_time`, `remaining_time` | Listing duration and remaining time in hours. Convert already-expired timestamps to zero before calling this API. |
 | `stock` | Nonnegative integer quantity available for this listing. |
 | `min_discount`, `max_discount` | Inclusive merchant discount limits, expressed as fractions between 0 and 1. |
 | `strategy` | `fixed`, `linear`, `nonlinear`, or `adaptive`. |
@@ -59,13 +85,14 @@ The strategy now proposes EGP 16.95 after rounding. The response uses the previo
 
 ```json
 {"original_price":22.04,"current_price":15.66,"discount":0.2894736842105263,
- "strategy":"adaptive","available":true,"reason":"capped_by_last_published_price"}
+ "strategy":"adaptive","available":true,"reason":"capped_by_last_published_price",
+ "cap_applied":true}
 ```
 
 | Outcome | `available` | `current_price` and `discount` | `reason` |
 | --- | --- | --- | --- |
 | Ordinary available quote, including an unchanged candidate | true | Final price and effective discount | `null` |
-| Candidate reduced by the last published price | true | Final price and effective discount | `capped_by_last_published_price` |
+| Candidate reduced by the last published price | true | Final price and effective discount | `capped_by_last_published_price`; `cap_applied: true` |
 | Expired (takes priority), or no stock | false | Both `null` | `expired` or `out_of_stock` |
 
 Use `available` to decide whether a price can be offered. Monetary prices use decimal
@@ -88,8 +115,9 @@ as a JSON number with no percentage rounding. A quote below EGP 1 is valid.
    backend-owned state conflict.
 3. An unavailable quote creates no price-history entry. If the merchant bounds contain
    no whole-piastre price, or the supplied last price is below the new merchant price
-   floor, the engine raises `PricingBoundsNotApplicable`. The AI API adapter maps this
-   pricing-input error to HTTP `422`; ordinary invalid inputs also map to `422`.
+   floor, the engine raises `PricingBoundsNotApplicable`. The API returns HTTP `422`
+   with `available: false`, `reason: "pricing_bounds_not_applicable"`, and a clear
+   `detail`. It never publishes a price that violates either constraint.
 
 ## Reproducing the simulations
 
@@ -105,7 +133,7 @@ The original Task 3 model and evaluation describe the earlier experiment in
 `data/synthetic_sales.csv`. To reproduce its offers, run
 `python sales_simulator.py --historical-quotes --output tmp/replay_historical.csv`.
 
-## Demand prediction function for the future HTTP adapter
+## Demand prediction endpoint
 
 `demand_model.predict_demand()` and the portable JSON equivalent
 `portable_demand.predict_portable_demand()` take `price` (EGP), `discount` (fraction 0–1),
@@ -113,31 +141,37 @@ The original Task 3 model and evaluation describe the earlier experiment in
 and `hour` (UTC hour, 0–23). The current eight-feature production model also
 requires `demand_level` (`low`, `medium`, or `high`) supplied before the sale
 interval. The seven-feature reference model requires that field to be omitted.
-The planned `POST /pricing/predict-demand` response names both values explicitly:
+`POST /pricing/predict-demand` requires all eight inputs, including
+`demand_level`; it does not infer or default that field. Its response names both
+prediction values explicitly:
 
 ```json
 {
-  "raw_prediction": 2.4,
-  "predicted_units_sold": 2.4,
+  "raw_prediction": 1.5975169272932683,
+  "predicted_units_sold": 1.5975169272932683,
   "prediction_interval_minutes": 15,
   "available": true,
-  "reason": null
+  "reason": null,
+  "demand_level_used": "medium"
 }
 ```
 
 `raw_prediction` is the unbounded linear model output for diagnostics.
 `predicted_units_sold` is `min(stock, max(0, raw_prediction))`, preserving
-fractional expected units; the future optimizer must use this clipped value.
+fractional expected units; the optimizer uses this clipped value.
 The reported model MAE, RMSE and R² also use clipped predictions. Expired and
 out-of-stock requests return `raw_prediction: null`,
-`predicted_units_sold: 0.0`, `available: false`, and the reason. This is the
-planned HTTP response contract, not an implemented or tested HTTP endpoint.
+`predicted_units_sold: 0.0`, `available: false`, and the reason. These are HTTP
+`200` business states, not invalid requests.
 
 The synthetic simulator supplies `demand_level` in the current experiments.
 A reliable real pre-sale source for it has not yet been defined with the
-backend. Do not derive it from sales in the interval being predicted.
+backend. Until that source is agreed, the backend integration example must send
+`"demand_level": "medium"` explicitly as a **temporary placeholder**, not a
+measured demand estimate. Missing `demand_level` returns HTTP `422` naming that
+field. Do not derive it from sales in the interval being predicted.
 
-## B1 price optimizer function for the future HTTP adapter
+## B1 price optimizer endpoint
 
 `price_optimizer.optimize_price()` accepts the pricing fields `base_price`,
 `total_time`, `remaining_time`, `stock`, `min_discount`, `max_discount` and
@@ -153,18 +187,32 @@ merchant discount limits alone may allow a price below the merchant's cost.
 The backend must provide an authoritative
 `last_published_price`; JSON `null` means a verified first publication.
 
-The function returns `strategy: "ml_optimized"`, `current_price`, effective
+`POST /pricing/optimize` returns `strategy: "ml_optimized"`, `current_price`, effective
 `discount`, `predicted_units_sold`, `expected_revenue`,
 `expected_unsold_stock`, `score`, `prediction_interval_minutes`, `reason`,
-`available`, and the evaluated
+`available`, `cap_applied`, and the evaluated
 `candidates`. Prices obey merchant bounds and the previous-price cap.
 `expected_unsold_stock` means stock predicted to remain after one 15-minute
 interval; it is not expired waste. `predicted_units_sold` is stock-clipped.
 An unavailable listing has `current_price: null`, `discount: null`, and no
-candidates. The future HTTP request and response schema still needs agreement
-with the backend; this section describes the implemented Python function, not
-an active endpoint.
+candidates. `cap_applied` is true only when the selected quote was reduced by
+the supplied last published price. The backend must still verify and commit
+that price atomically against its authoritative listing history.
 
 Each call forecasts one 15-minute interval. Repricing every 15 minutes requires
 the backend to call the function again with updated listing state and the last
 published price; no scheduler or repeated-call service exists in this repo.
+
+## HTTP status rules and examples
+
+- `200` with `available: false` and `reason: "expired"` or `"out_of_stock"`:
+  valid product state, with no sale price. Expiry takes priority when both occur.
+- `422` with a field name in `detail`: malformed or invalid input, including a
+  missing `demand_level` or unknown `category`. Unknown categories list the
+  accepted names.
+- `422` with `available: false` and
+  `reason: "pricing_bounds_not_applicable"`: no whole-piastre price satisfies
+  the merchant bounds and supplied publication cap.
+
+The request and response models in `main.py` each include `json_schema_extra`
+examples visible in `/docs`. The API has no user, token or database input.

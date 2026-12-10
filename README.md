@@ -2,7 +2,7 @@
 
 Akhir El-Yom helps merchants price surplus products before their listings expire. This repository contains the Python pricing engine (Task 1), a synthetic 15-minute sales simulator (Task 2), and a demand model with scenario-level evaluation (Task 3). The results describe **simulated sales**, not observed customers or food safety.
 
-The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer. **No HTTP API is implemented in this repository yet.** Week 1 Task 4 and Week 2 A5, B2 and B5 remain separate work. [API-CONTRACT.md](API-CONTRACT.md) records the proposed integration boundary and current function behavior; it is not evidence that endpoints are running. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
+The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer, and A5 exposes it with pricing and demand prediction through an independent FastAPI service. Week 2 B2 and the remaining B5 coverage are separate work. [API-CONTRACT.md](API-CONTRACT.md) records the implemented HTTP fields and the backend publication responsibilities. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
 
 ## Repository layout
 
@@ -13,6 +13,8 @@ The Week 2 A1–A4 corrections are represented in the published pricing historie
 | `demand_model.py`, `train_demand.py`, `portable_demand.py`, `test_demand_selection.py`, `test_portable_demand.py` | Dataset checks, grouped model selection, training, portable inference and parity tests |
 | `test_published_simulation.py` | Published-price and inventory checks |
 | `price_optimizer.py`, `test_price_optimizer.py` | Week 2 B1 price search, revenue/unsold-stock balance and tests |
+| `main.py`, `test_api.py`, `API-CONTRACT.md` | Four Week 2 A5 HTTP routes, TestClient checks and their contract |
+| `requirements.txt`, `requirements-dev.txt` | API-only runtime packages and full training/test packages |
 | `data/published/` | Current post-A1 synthetic datasets and provenance metadata |
 | `results/published/` | Current scenario/strategy CSVs and simulated charts |
 | `models/retrained/published_*` | Small saved eight-feature Joblib models, seven-feature references, metadata and portable JSON models |
@@ -23,18 +25,27 @@ The root `data/synthetic_sales.csv`, root `results/` comparison, `models/demand_
 
 ## Setup from a fresh clone
 
-Use Python 3.12.10 to load the committed Joblib model artifacts and run the full parity test suite: the Joblib loader checks the Python patch version as well as the pinned scientific packages. Portable JSON inference needs only Python's standard library and does not require that patch version. In PowerShell, from the repository root:
+The HTTP service loads the portable JSON model, so its runtime does not require the training Python patch version or Joblib. In PowerShell, from the repository root:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8001
+```
+
+Open `http://127.0.0.1:8001/docs` for the documented request and response examples. Set `AI_MODEL_JSON_PATH` to another trusted portable JSON file if needed; relative paths resolve from the repository root. The default is the published original dataset's production model. The service needs no database, token or Joblib file. Its `GET /health` route confirms the JSON model loaded and reports the source dataset SHA-256.
+
+For training and the full test suite, use Python 3.12.10 to load the committed Joblib artifacts: their audit loader checks the Python patch version and pinned scientific packages. Install the development dependencies, then run the tests:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m unittest discover -v
 ```
 
-On macOS/Linux, use `python3.12 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`. `requirements.txt` pins the six third-party packages imported by the project code; pip installs their transitive dependencies. No database, credentials, backend or API service is needed for Tasks 1–3.
+On macOS/Linux, use `python3.12 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`. `requirements.txt` contains only the FastAPI runtime packages; `requirements-dev.txt` adds TestClient's `httpx`, `pytest`, and the packages imported by simulation, training, charts and parity tests.
 
-If your Python 3.12 patch version differs from 3.12.10, use the portable JSON model for inference or regenerate Joblib models using the training commands below. The dataset generator does not require saved Joblib files; the permanent JSON-vs-Joblib parity tests do.
+If your Python 3.12 patch version differs from 3.12.10, use the portable JSON model for API inference or regenerate Joblib models using the training commands below. The dataset generator does not require saved Joblib files; the permanent JSON-vs-Joblib parity tests do.
 
 Activate the virtual environment before using the plain `python` commands below, or replace `python` with the environment's interpreter path shown above. On PowerShell the activation command is `.\.venv\Scripts\Activate.ps1`; if local execution policy prevents activation, use the interpreter path directly.
 
@@ -84,7 +95,7 @@ The eighth feature is an A3 investigation, not one of the instructor's seven Tas
 
 The score is `expected_revenue - unsold_penalty_per_unit * expected_unsold_stock`. The penalty per unit is `base_price * unsold_penalty_fraction * (0.5 + 0.5 * elapsed_fraction)`, where `elapsed_fraction = (total_time - remaining_time) / total_time`. With the default `unsold_penalty_fraction=0.40`, it rises from 20% of the original price at listing start toward 40% near expiry. This time weighting, the fraction and the 11-price grid are documented heuristics, not instructor-specified values or fitted parameters. The score is an EGP-equivalent ranking heuristic, not realized revenue or measured waste. Stock left after one interval can still sell later. Searching a finite price grid may miss a better price between candidates, and the model has been evaluated on simulated sales only. The optimizer uses clipped `predicted_units_sold`, never the unbounded `raw_prediction`.
 
-Each call makes **one 15-minute forecast**. The function is stateless and does not schedule its own next call. For repeated repricing, the backend must call it again every 15 minutes while the listing is available, with updated `stock`, `remaining_time`, `day`, `hour`, pre-sale `demand_level` and the authoritative `last_published_price`; the backend must atomically publish the accepted price. This repeated-call workflow is not implemented by a running service yet. Without those calls, B1 remains a one-step decision. There is no `unit_cost` input or cost floor: merchant discount limits are the only lower-price constraint, so an allowed price could be below the merchant's actual cost. A real pre-sale `demand_level` source also remains unresolved outside the simulator.
+Each call makes **one 15-minute forecast**. The function and HTTP route are stateless and do not schedule their own next call. For repeated repricing, the backend must call the route again every 15 minutes while the listing is available, with updated `stock`, `remaining_time`, `day`, `hour`, pre-sale `demand_level` and the authoritative `last_published_price`; the backend must atomically publish the accepted price. Automatic scheduling is not implemented here. Without those calls, B1 remains a one-step decision. There is no `unit_cost` input or cost floor: merchant discount limits are the only lower-price constraint, so an allowed price could be below the merchant's actual cost. A real pre-sale `demand_level` source also remains unresolved outside the simulator.
 
 Example from the repository root, using only Python's standard library at inference:
 
@@ -101,10 +112,10 @@ result = optimize_price(
 print(result["current_price"], result["predicted_units_sold"])
 ```
 
-`last_published_price=None` means a verified first publication only. An expired or out-of-stock listing returns no price and no candidates. B1 is currently a Python function; the `/pricing/optimize` HTTP endpoint and 15-minute scheduling are not implemented.
+`last_published_price=None` means a verified first publication only. An expired or out-of-stock listing returns no price and no candidates. The `/pricing/optimize` HTTP route is available; 15-minute scheduling is not implemented.
 
 ## Reports, results and API documentation
 
 The [reports index](reports/README.md) identifies the three current English PDFs, the exact six-column Task 2 comparison and the 16-row Task 3 model comparison. Every current table and chart is labelled simulated with its dataset version; the Task 3 tables and charts include the source SHA-256. The previous Task 2 PDF remains under `reports/historical/`, clearly excluded from the current submission.
 
-The proposed endpoint list is `GET /health`, `POST /pricing/calculate`, `POST /pricing/predict-demand`, and `POST /pricing/simulate` for Week 1; Week 2 adds `POST /pricing/optimize`. These routes are **not implemented yet**. [API-CONTRACT.md](API-CONTRACT.md) documents the current Python request/response fields and backend publication responsibilities. Agree the final HTTP field names and authentication with the backend student before implementing the service.
+The implemented Week 2 routes are `GET /health`, `POST /pricing/calculate`, `POST /pricing/predict-demand`, and `POST /pricing/optimize`. Week 1's `/pricing/simulate` and the extra vision endpoint are not implemented. [API-CONTRACT.md](API-CONTRACT.md) documents units, category names, availability, errors, cap behavior and the temporary `demand_level` source. The backend still owns listing history and atomic publication during integration.
