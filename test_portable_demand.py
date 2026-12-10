@@ -9,7 +9,9 @@ import unittest
 from pathlib import Path
 from shutil import copy2
 
-from demand_model import load_dataset, load_demand_model
+from demand_model import _save_model_bundle, build_model_pipeline, load_dataset, load_demand_model
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.tree import DecisionTreeRegressor
 from portable_demand import build_portable_artifact, load_portable_model, predict_portable_demand
 from train_demand import export_portable_model, verify_portable_parity
 
@@ -94,6 +96,39 @@ class PortableDemandTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-S", "-B", "-c", command],
                                 cwd=ROOT, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_non_linear_production_is_rejected_before_bundle_writes(self):
+        for estimator in (DecisionTreeRegressor(), RandomForestRegressor()):
+            with self.subTest(estimator=type(estimator).__name__), tempfile.TemporaryDirectory() as directory:
+                model_path = Path(directory) / "production.joblib"
+                reference_path = model_path.with_name("production_reference_7.joblib")
+                metadata_path = model_path.with_name("production_metadata.json")
+                old_json = model_path.with_name("production_portable.json")
+                model_path.write_bytes(b"previous production model")
+                reference_path.write_bytes(b"previous reference model")
+                metadata_path.write_text("previous metadata", encoding="utf-8")
+                old_json.write_text("previous model", encoding="utf-8")
+                pipeline = build_model_pipeline(estimator, include_demand_level=True)
+                metadata = {"feature_setups": {"eight_features": {"selected_model": type(estimator).__name__}}}
+                with self.assertRaisesRegex(ValueError, "no artifacts were written"):
+                    _save_model_bundle(pipeline, pipeline, model_path, metadata, overwrite=True)
+                self.assertEqual({path.name for path in Path(directory).iterdir()},
+                                 {model_path.name, reference_path.name, metadata_path.name, old_json.name})
+                self.assertEqual(model_path.read_bytes(), b"previous production model")
+                self.assertEqual(reference_path.read_bytes(), b"previous reference model")
+                self.assertEqual(metadata_path.read_text(encoding="utf-8"), "previous metadata")
+                self.assertEqual(old_json.read_text(encoding="utf-8"), "previous model")
+
+    def test_portable_loader_rejects_stale_adjacent_joblib(self):
+        stem, _ = PUBLISHED[0]
+        source = ROOT / "models/retrained" / f"{stem}_portable.json"
+        with tempfile.TemporaryDirectory() as directory:
+            portable_path = Path(directory) / source.name
+            copy2(source, portable_path)
+            self.assertEqual(load_portable_model(portable_path)["model_type"], "LinearRegression")
+            portable_path.with_name(f"{stem}.joblib").write_bytes(b"new and different model")
+            with self.assertRaisesRegex(ValueError, "JSON is stale"):
+                load_portable_model(portable_path)
 
 
 if __name__ == "__main__":

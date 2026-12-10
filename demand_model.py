@@ -1380,6 +1380,10 @@ def _save_model_bundle(
     model_path: Path, metadata: dict, *, overwrite: bool,
 ) -> tuple[Path, Path]:
     """Save both fitted models with one shared metadata file beside them."""
+    selected_model = metadata.get("feature_setups", {}).get("eight_features", {}).get("selected_model")
+    if (not isinstance(production_pipeline.named_steps["model"], LinearRegression)
+            or selected_model != "LinearRegression"):
+        raise ValueError("Portable production export requires a selected LinearRegression model; no artifacts were written.")
     reference_path = _reference_model_path(model_path)
     metadata_path = _model_metadata_path(model_path)
     destinations = (model_path, reference_path, metadata_path)

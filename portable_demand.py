@@ -1,5 +1,6 @@
 """Run the approved eight-feature linear demand model from portable JSON."""
 
+import hashlib
 import json
 import math
 import re
@@ -93,10 +94,20 @@ def validate_portable_artifact(artifact: dict) -> None:
 
 
 def load_portable_model(path: str | Path) -> dict:
-    """Read portable JSON without requiring sklearn, pandas, numpy or Joblib."""
-    with Path(path).open(encoding="utf-8") as stream:
+    """Read JSON and reject a stale artifact when its source Joblib is beside it."""
+    path = Path(path)
+    with path.open(encoding="utf-8") as stream:
         artifact = json.load(stream)
     validate_portable_artifact(artifact)
+    if path.stem.endswith("_portable"):
+        joblib_path = path.with_name(f"{path.stem.removesuffix('_portable')}.joblib")
+        if joblib_path.is_file():
+            digest = hashlib.sha256()
+            with joblib_path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            if digest.hexdigest() != artifact["source_joblib_sha256"]:
+                raise ValueError("Portable JSON is stale: adjacent Joblib SHA-256 does not match.")
     return artifact
 
 
