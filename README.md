@@ -2,7 +2,7 @@
 
 Akhir El-Yom helps merchants price surplus products before their listings expire. This repository contains the Python pricing engine (Task 1), a synthetic 15-minute sales simulator (Task 2), and a demand model with scenario-level evaluation (Task 3). The results describe **simulated sales**, not observed customers or food safety.
 
-The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer, and A5 exposes it with pricing and demand prediction through an independent FastAPI service. Week 2 B2 and the remaining B5 coverage are separate work. [API-CONTRACT.md](API-CONTRACT.md) records the implemented HTTP fields and the backend publication responsibilities. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
+The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer, and A5 exposes it with pricing and demand prediction through an independent FastAPI service. Week 2 B2 compares all five strategies on paired simulated listings; remaining B5 coverage is a separate review. [API-CONTRACT.md](API-CONTRACT.md) records the implemented HTTP fields and the backend publication responsibilities. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
 
 ## Repository layout
 
@@ -13,10 +13,12 @@ The Week 2 A1–A4 corrections are represented in the published pricing historie
 | `demand_model.py`, `train_demand.py`, `portable_demand.py`, `test_demand_selection.py`, `test_portable_demand.py` | Dataset checks, grouped model selection, training, portable inference and parity tests |
 | `test_published_simulation.py` | Published-price and inventory checks |
 | `price_optimizer.py`, `test_price_optimizer.py` | Week 2 B1 price search, revenue/unsold-stock balance and tests |
+| `b2_comparison.py`, `test_b2_comparison.py` | Week 2 B2 paired five-strategy comparison and regression tests |
 | `main.py`, `test_api.py`, `API-CONTRACT.md` | Four Week 2 A5 HTTP routes, TestClient checks and their contract |
 | `requirements.txt`, `requirements-dev.txt` | API-only runtime packages and full training/test packages |
 | `data/published/` | Current post-A1 synthetic datasets and provenance metadata |
 | `results/published/` | Current scenario/strategy CSVs and simulated charts |
+| `results/b2/` | Five-strategy simulated CSVs and revenue, sold, waste and discount charts |
 | `models/retrained/published_*` | Small saved eight-feature Joblib models, seven-feature references, metadata and portable JSON models |
 | `reports/` | Three current case-study PDFs and comparison CSVs; older report under `reports/historical/` |
 | `Task_1_Pricing_Engine.ipynb`, `Task_3_Demand_Model.ipynb` | Explanatory notebooks; older embedded experiments are labelled historical where applicable |
@@ -120,6 +122,18 @@ print(result["current_price"], result["predicted_units_sold"])
 ```
 
 `last_published_price=None` means a verified first publication only. An expired or out-of-stock listing returns no price and no candidates. The `/pricing/optimize` HTTP route is available; 15-minute scheduling is not implemented.
+
+## Week 2 B2: compare five strategies
+
+`b2_comparison.py` generates one seeded list of scenarios, then reuses each scenario's 15-minute demand and customer purchase draws for fixed, linear, nonlinear, rule-based adaptive and `ml_based`. The fifth strategy calls the existing JSON-model optimizer each interval. Merchant bounds and the previous published price are checked for every strategy. The original four-strategy published datasets and Task 3 training schema stay unchanged.
+
+After installing `requirements-dev.txt`, reproduce the simulated five-strategy table, audit CSV and four PNG charts with:
+
+```powershell
+python b2_comparison.py --scenario-count 240 --seed 2027 --output-dir results/b2 --overwrite
+```
+
+The `2027` evaluation seed differs from the published training simulation's `42`. The [B2 comparison report](reports/Week_2_B2_Strategy_Comparison.md) explains the same-scenario method, metrics and observed revenue/waste trade-off. These are simulated outcomes, not measured merchant performance.
 
 ## Reports, results and API documentation
 

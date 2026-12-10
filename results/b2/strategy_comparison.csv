@@ -1,0 +1,6 @@
+result_type,seed,scenario_count,strategy,revenue,sold,wasted,avg_discount_percent
+simulated,2027,240,fixed,340788.1700,5268,1198,19.8999
+simulated,2027,240,linear,308145.0500,5661,805,31.5492
+simulated,2027,240,nonlinear,327806.6800,5549,917,26.1503
+simulated,2027,240,adaptive,304140.4600,5682,784,33.4762
+simulated,2027,240,ml_based,283360.0400,5666,800,39.7316
