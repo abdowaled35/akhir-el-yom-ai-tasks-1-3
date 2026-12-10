@@ -1,0 +1,221 @@
+{
+  "algorithm": "DummyRegressor",
+  "baseline_comparison": {
+    "clipped": {
+      "mae": {
+        "absolute_improvement": 0.0,
+        "improvement_percent": 0.0
+      },
+      "rmse": {
+        "absolute_improvement": 0.0,
+        "improvement_percent": 0.0
+      }
+    },
+    "raw": {
+      "mae": {
+        "absolute_improvement": 0.0,
+        "improvement_percent": 0.0
+      },
+      "rmse": {
+        "absolute_improvement": 0.0,
+        "improvement_percent": 0.0
+      }
+    }
+  },
+  "candidate_comparison": {
+    "DecisionTreeRegressor": {
+      "cv": {
+        "mae": 1.1093055048657223,
+        "mae_se": 0.026020775074693255,
+        "mae_std": 0.05818422189424629,
+        "r2": -0.010863545832507482,
+        "rmse": 1.43757999905693
+      },
+      "heldout": {
+        "mae": 1.1444250982047761,
+        "r2": -0.030747837307015802,
+        "rmse": 1.4873381594721995
+      }
+    },
+    "DummyRegressor": {
+      "cv": {
+        "mae": 1.1206100132970154,
+        "mae_se": 0.027753817564876906,
+        "mae_std": 0.06205942271019244,
+        "r2": 0.0026212032839824095,
+        "rmse": 1.4279592693115046
+      },
+      "heldout": {
+        "mae": 1.142346131499094,
+        "r2": -0.000924415869665296,
+        "rmse": 1.465663072635131
+      }
+    },
+    "LinearRegression": {
+      "cv": {
+        "mae": 1.1137015028094863,
+        "mae_se": 0.027168160016823987,
+        "mae_std": 0.06074985262121027,
+        "r2": 0.0032486962810551745,
+        "rmse": 1.4275100039861592
+      },
+      "heldout": {
+        "mae": 1.1343123579307415,
+        "r2": 0.014638663862627355,
+        "rmse": 1.4542238498538016
+      }
+    },
+    "RandomForestRegressor": {
+      "cv": {
+        "mae": 1.1128744474720178,
+        "mae_se": 0.02438594323871614,
+        "mae_std": 0.05452862677722067,
+        "r2": -0.009292005160633776,
+        "rmse": 1.4364620963472277
+      },
+      "heldout": {
+        "mae": 1.1569873739507617,
+        "r2": -0.0317099360920714,
+        "rmse": 1.4880321373902814
+      }
+    }
+  },
+  "code_file": "demand_model.py",
+  "code_sha256": "2ad1d719eab3b333865184d435774a66570c49c6f34d830882b2201620256962",
+  "created_utc": "2026-12-10T00:53:49Z",
+  "dataset_path": "data/published/cairo_peaks/synthetic_sales.csv",
+  "dataset_filename": "synthetic_sales.csv",
+  "dataset_sha256": "aa158f9fb8862ab0602a97b8f965481f15e86ddb18278cc59df3dd82dacc7e94",
+  "dependency_versions": {
+    "joblib": "1.6.0",
+    "numpy": "2.3.5",
+    "pandas": "3.0.1",
+    "python": "3.12.14",
+    "scikit_learn": "1.9.1",
+    "scipy": "1.18.1"
+  },
+  "estimator_parameters": {
+    "constant": null,
+    "quantile": null,
+    "strategy": "mean"
+  },
+  "feature_names": [
+    "price",
+    "discount",
+    "category",
+    "stock",
+    "remaining_time",
+    "day",
+    "hour"
+  ],
+  "feature_units_and_conventions": {
+    "category": "bakery, meals, fruits or dairy",
+    "day": "UTC weekday, Monday=0",
+    "discount": "fraction from 0 to 1",
+    "hour": "UTC hour, 0 to 23",
+    "price": "EGP, nonnegative",
+    "remaining_time": "hours to expiry, nonnegative",
+    "stock": "opening units, nonnegative integer"
+  },
+  "final_heldout_metrics": {
+    "DummyRegressor": {
+      "clipped": {
+        "mae": 1.142346131499094,
+        "rmse": 1.465663072635131
+      },
+      "raw": {
+        "mae": 1.1566977442229904,
+        "rmse": 1.4717849560428817
+      }
+    }
+  },
+  "learned_categories": [
+    "bakery",
+    "dairy",
+    "fruits",
+    "meals"
+  ],
+  "limitations": [
+    "Metrics measure unseen synthetic scenarios from the simulator, not real customer sales.",
+    "Performance depends on the synthetic scenario distribution and may not beat the mean baseline.",
+    "The model estimates a full 15-minute interval; shorter final intervals are not calibrated.",
+    "Merchant price limits and remaining_time <= total_time require backend listing context.",
+    "Valid inputs outside the training distribution may extrapolate unreliably."
+  ],
+  "metadata_schema_version": "1.0",
+  "model_artifact_filename": "cairo_peaks_noise_aware.joblib",
+  "model_artifact_sha256": "f50a4f595d0a20bdda7564266ade6d595d7f66c0c955a4157fca379d4cd2c9a1",
+  "prediction_clipping_policy": "min(stock, max(0, raw_prediction)); no integer rounding",
+  "prediction_interval_minutes": 15,
+  "project": "Akhir El-Yom (آخر اليوم)",
+  "random_state": 42,
+  "selection_rule": {
+    "best_cv_mae": 1.1093055048657223,
+    "best_model": "DecisionTreeRegressor",
+    "best_standard_error": 0.026020775074693255,
+    "eligible_by_one_se": [
+      "DummyRegressor",
+      "LinearRegression",
+      "DecisionTreeRegressor",
+      "RandomForestRegressor"
+    ],
+    "fold_count": 5,
+    "metric": "mean clipped MAE across grouped training folds",
+    "minimum_relative_improvement": 0.02,
+    "name": "two_percent_gate_then_one_standard_error",
+    "one_se_limit": 1.1353262799404156,
+    "relative_improvement_over_baseline": 0.010087816722280894,
+    "selected_model": "DummyRegressor",
+    "simplicity_order": [
+      "DummyRegressor",
+      "LinearRegression",
+      "DecisionTreeRegressor",
+      "RandomForestRegressor"
+    ],
+    "standard_error_definition": "best model's fold MAE std / sqrt(number of folds)",
+    "std_definition": "sample standard deviation across folds (ddof=1)"
+  },
+  "synthetic_data": true,
+  "target_column": "units_sold",
+  "test_size": 0.2,
+  "testing_observations": 3541,
+  "testing_scenario_membership_sha256": "8a6970953a81e77440bcb0c67c415b02dd69a6e74389bbb786b8f00283c83470",
+  "testing_scenarios": 48,
+  "training_cv_clipped_metrics": {
+    "models": {
+      "DecisionTreeRegressor": {
+        "mae": 1.1092882581011299,
+        "rmse": 1.43757999905693
+      },
+      "DummyRegressor": {
+        "mae": 1.1205835418863004,
+        "rmse": 1.4279592693115046
+      },
+      "LinearRegression": {
+        "mae": 1.113675181208052,
+        "rmse": 1.4275100039861592
+      },
+      "RandomForestRegressor": {
+        "mae": 1.1128574555147681,
+        "rmse": 1.4364620963472277
+      }
+    },
+    "source": "Grouped cross-validation on training scenarios"
+  },
+  "training_observations": 11689,
+  "training_scenario_membership_sha256": "19d343fab9893713c23ff249be4db40c60103c046569329480f9f8feeab24ca5",
+  "training_scenarios": 192,
+  "transformed_feature_count": 10,
+  "transformed_feature_names": [
+    "numeric__price",
+    "numeric__discount",
+    "numeric__stock",
+    "numeric__remaining_time",
+    "numeric__day",
+    "numeric__hour",
+    "categorical__category_bakery",
+    "categorical__category_dairy",
+    "categorical__category_fruits",
+    "categorical__category_meals"
+  ]
+}

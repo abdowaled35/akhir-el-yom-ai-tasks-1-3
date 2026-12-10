@@ -1,0 +1,20 @@
+{
+  "status": "historical_mixed_sources_not_current_deliverable",
+  "result_file": "results/a4/model_selection_comparison.csv",
+  "datasets": {
+    "original": {
+      "input_dataset_path": "data/synthetic_sales.csv",
+      "input_dataset_sha256": "c0e8c5cabf53576475d52d0042eee03a054d869aa7d9bed51cba727eea4c7577",
+      "version": "pre-A1"
+    },
+    "cairo_peaks": {
+      "input_dataset_path": "data/published/cairo_peaks/synthetic_sales.csv",
+      "input_dataset_sha256": "aa158f9fb8862ab0602a97b8f965481f15e86ddb18278cc59df3dd82dacc7e94",
+      "version": "published post-A1"
+    }
+  },
+  "current_runs": [
+    "models/retrained/published_original_production_metadata.json",
+    "models/retrained/published_cairo_production_metadata.json"
+  ]
+}

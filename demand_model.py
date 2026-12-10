@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from math import ceil, isfinite
+from math import ceil, isfinite, sqrt
 from pathlib import Path
 
 import joblib
@@ -22,8 +22,9 @@ import sklearn
 from sklearn.base import BaseEstimator, clone, is_regressor
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyRegressor
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
-from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
@@ -48,24 +49,23 @@ UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 MAX_INT64 = int(np.iinfo(np.int64).max)
 
 FEATURE_COLUMNS = ("price", "discount", "category", "stock", "remaining_time", "day", "hour")
+FEATURE_COLUMNS_8 = (*FEATURE_COLUMNS, "demand_level")
+DEMAND_LEVEL_ENCODING = {"low": 0, "medium": 1, "high": 2}
 TARGET_COLUMN = "units_sold"
 GROUP_COLUMN = "scenario_id"
 NUMERIC_FEATURES = ("price", "discount", "stock", "remaining_time", "day", "hour")
+NUMERIC_FEATURES_8 = (*NUMERIC_FEATURES, "demand_level")
 CATEGORICAL_FEATURES = ("category",)
 DEFAULT_TEST_SIZE = 0.20
 DEFAULT_RANDOM_STATE = 42
 DEFAULT_CV_FOLDS = 5
+MIN_CV_MAE_IMPROVEMENT = 0.02
+MODEL_SIMPLICITY_ORDER = (
+    "DummyRegressor", "LinearRegression", "DecisionTreeRegressor", "RandomForestRegressor"
+)
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / "models" / "demand_model.joblib"
 MODEL_METADATA_SCHEMA_VERSION = "1.0"
-APPROVED_DATASET_SHA256 = "c0e8c5cabf53576475d52d0042eee03a054d869aa7d9bed51cba727eea4c7577"
-APPROVED_TRAIN_SCENARIOS_SHA256 = "19d343fab9893713c23ff249be4db40c60103c046569329480f9f8feeab24ca5"
-APPROVED_TEST_SCENARIOS_SHA256 = "8a6970953a81e77440bcb0c67c415b02dd69a6e74389bbb786b8f00283c83470"
-APPROVED_CV_CLIPPED_METRICS = {
-    "LinearRegression": {"mae": 0.9909066679442476, "rmse": 1.2662515058313197},
-    "DummyRegressor": {"mae": 0.9967352718694894, "rmse": 1.2688526541226381},
-}
-
-
+MODEL_BUNDLE_SCHEMA_VERSION = "2.0"
 @dataclass(frozen=True)
 class ScenarioSplit:
     """Aligned partitions with original row positions and reproducible configuration."""
@@ -206,13 +206,18 @@ def validate_dataset(frame: pd.DataFrame) -> None:
                   frame, "revenue disagrees with price times units_sold")
 
 
-def prepare_features(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
-    """Validate observations and copy the official inputs, same-interval target and scenario groups."""
+def prepare_features(
+    frame: pd.DataFrame, *, include_demand_level: bool = False,
+) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """Prepare the official seven features or the optional eight-feature experiment."""
     if not isinstance(frame, pd.DataFrame):
         raise ValueError("frame must be a pandas DataFrame with the complete observation schema.")
     validate_dataset(frame)
+    features = frame.loc[:, list(FEATURE_COLUMNS)].copy()
+    if include_demand_level:
+        features["demand_level"] = frame["demand"].map(DEMAND_LEVEL_ENCODING).astype("int64")
     return (
-        frame.loc[:, list(FEATURE_COLUMNS)].copy(),
+        features,
         frame[TARGET_COLUMN].copy(),
         frame[GROUP_COLUMN].copy(),
     )
@@ -222,9 +227,10 @@ def split_by_scenario(
     frame: pd.DataFrame,
     test_size: float = DEFAULT_TEST_SIZE,
     random_state: int = DEFAULT_RANDOM_STATE,
+    *, include_demand_level: bool = False,
 ) -> ScenarioSplit:
     """Keep each entire scenario in one partition without fitting preprocessing or a model."""
-    X, y, groups = prepare_features(frame)
+    X, y, groups = prepare_features(frame, include_demand_level=include_demand_level)
     if isinstance(test_size, bool) or not isinstance(test_size, (int, float)) or not 0 < test_size < 1:
         raise ValueError("test_size must be a finite fraction strictly between zero and one.")
     if isinstance(random_state, bool) or not isinstance(random_state, int) or not 0 <= random_state < 2**32:
@@ -278,11 +284,11 @@ def print_split_report(split_result: ScenarioSplit, frame: pd.DataFrame) -> None
     print(f"\nOverlapping scenarios: {len(group_overlap)}, overlapping row positions: {len(row_overlap)}")
 
 
-def build_preprocessor() -> ColumnTransformer:
+def build_preprocessor(*, include_demand_level: bool = False) -> ColumnTransformer:
     """Return a fresh preprocessor to fit on training data after scenario-based splitting."""
     return ColumnTransformer(
         transformers=[
-            ("numeric", "passthrough", list(NUMERIC_FEATURES)),
+            ("numeric", "passthrough", list(NUMERIC_FEATURES_8 if include_demand_level else NUMERIC_FEATURES)),
             ("categorical", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
              list(CATEGORICAL_FEATURES)),
         ],
@@ -290,14 +296,14 @@ def build_preprocessor() -> ColumnTransformer:
     )
 
 
-def build_model_pipeline(estimator: BaseEstimator) -> Pipeline:
+def build_model_pipeline(estimator: BaseEstimator, *, include_demand_level: bool = False) -> Pipeline:
     """Create fresh preprocessing and an unfitted clone of the supplied regression estimator."""
     if not isinstance(estimator, BaseEstimator) or not is_regressor(estimator):
         raise ValueError("estimator must be a Scikit-learn regression estimator instance.")
     if not callable(getattr(estimator, "fit", None)) or not callable(getattr(estimator, "predict", None)):
         raise ValueError("estimator must provide fit() and predict() methods.")
     return Pipeline([
-        ("preprocessor", build_preprocessor()),
+        ("preprocessor", build_preprocessor(include_demand_level=include_demand_level)),
         ("model", clone(estimator)),
     ])
 
@@ -334,14 +340,18 @@ class ModelValidationResult:
 
 @dataclass(frozen=True)
 class ModelSelectionResult:
-    """Validation results and a feature-based model choice for future final training."""
+    """Validation results and the noise-aware training-only model choice."""
 
     results: dict[str, ModelValidationResult]
     selected_model: str
     folds: tuple[tuple[np.ndarray, np.ndarray], ...]
+    cv_mae_stats: dict[str, dict[str, float]]
+    selection_rule: dict[str, object]
 
 
-def build_candidate_models(include_tree: bool = False) -> dict[str, BaseEstimator]:
+def build_candidate_models(
+    include_tree: bool = False, include_forest: bool = False, random_state: int = DEFAULT_RANDOM_STATE
+) -> dict[str, BaseEstimator]:
     """Return fresh candidates, each wrapped by build_model_pipeline() during validation."""
     candidates = {
         "DummyRegressor": DummyRegressor(strategy="mean"),
@@ -349,7 +359,11 @@ def build_candidate_models(include_tree: bool = False) -> dict[str, BaseEstimato
     }
     if include_tree:
         candidates["DecisionTreeRegressor"] = DecisionTreeRegressor(
-            max_depth=4, min_samples_leaf=20, random_state=DEFAULT_RANDOM_STATE
+            max_depth=4, min_samples_leaf=20, random_state=random_state
+        )
+    if include_forest:
+        candidates["RandomForestRegressor"] = RandomForestRegressor(
+            n_estimators=120, max_depth=8, min_samples_leaf=20, random_state=random_state, n_jobs=1
         )
     return candidates
 
@@ -407,16 +421,21 @@ def calculate_regression_metrics(y_true, y_pred) -> dict[str, float]:
 
 
 def _validate_cv_inputs(X: pd.DataFrame, y: pd.Series, groups: pd.Series) -> None:
-    if not isinstance(X, pd.DataFrame) or tuple(X.columns) != FEATURE_COLUMNS:
-        raise ValueError("X must be a DataFrame containing the seven official features in order.")
+    if not isinstance(X, pd.DataFrame) or tuple(X.columns) not in (FEATURE_COLUMNS, FEATURE_COLUMNS_8):
+        raise ValueError("X must contain the seven official features or those features plus demand_level in order.")
     if not isinstance(y, pd.Series) or not isinstance(groups, pd.Series):
         raise ValueError("y and groups must be pandas Series.")
     if not X.index.equals(y.index) or not X.index.equals(groups.index):
         raise ValueError("X, y and groups must have identical row indices.")
     if y.name != TARGET_COLUMN or groups.name != GROUP_COLUMN:
         raise ValueError("y must be units_sold and groups must be scenario_id.")
-    for field in NUMERIC_FEATURES:
+    for field in (NUMERIC_FEATURES_8 if "demand_level" in X else NUMERIC_FEATURES):
         _numeric_vector(X[field], field)
+    if "demand_level" in X and (
+        not pd.api.types.is_integer_dtype(X["demand_level"].dtype)
+        or not X["demand_level"].isin(DEMAND_LEVEL_ENCODING.values()).all()
+    ):
+        raise ValueError("demand_level must be encoded as integer 0, 1, or 2.")
     if not X["category"].isin(CATEGORY_RANGES).all():
         raise ValueError("X contains unsupported product categories.")
     if not pd.api.types.is_string_dtype(groups) or groups.isna().any() or groups.str.strip().eq("").any():
@@ -477,7 +496,7 @@ def cross_validate_model(
     clipped = np.full(len(X), np.nan)
     fold_results = []
     for number, (training, validation) in enumerate(folds, start=1):
-        pipeline = build_model_pipeline(estimator)
+        pipeline = build_model_pipeline(estimator, include_demand_level="demand_level" in X)
         pipeline.fit(X.iloc[training], y.iloc[training])
         predictions = _numeric_vector(pipeline.predict(X.iloc[validation]), "predictions")
         bounded = clip_predictions(predictions, X.iloc[validation]["stock"].to_numpy())
@@ -509,27 +528,69 @@ def cross_validate_model(
     )
 
 
-def run_model_selection(X: pd.DataFrame, y: pd.Series, groups: pd.Series) -> ModelSelectionResult:
-    """Compare the baseline and simple regressors using the same training-only folds."""
+def select_model_by_fold_mae(
+    fold_mae: dict[str, list[float]],
+) -> tuple[str, dict[str, dict[str, float]], dict[str, object]]:
+    """Apply a two-percent gate, then the one-standard-error simplicity rule."""
+    if set(fold_mae) != set(MODEL_SIMPLICITY_ORDER):
+        raise ValueError("fold_mae must contain the baseline and all three candidate models.")
+    fold_count = len(fold_mae["DummyRegressor"])
+    if fold_count < 2:
+        raise ValueError("fold_mae must contain at least two folds per model.")
+    stats = {}
+    for name in MODEL_SIMPLICITY_ORDER:
+        values = _numeric_vector(fold_mae[name], f"{name} fold MAE")
+        if len(values) != fold_count or (values < 0).any():
+            raise ValueError("Fold MAE values must be nonnegative and aligned across models.")
+        standard_deviation = float(values.std(ddof=1))
+        stats[name] = {
+            "mean": float(values.mean()), "std": standard_deviation,
+            "standard_error": standard_deviation / sqrt(fold_count),
+        }
+
+    best = min(MODEL_SIMPLICITY_ORDER, key=lambda name: stats[name]["mean"])
+    baseline_mae = stats["DummyRegressor"]["mean"]
+    best_mae = stats[best]["mean"]
+    improvement = (baseline_mae - best_mae) / baseline_mae if baseline_mae > 0 else 0.0
+    one_se_limit = best_mae + stats[best]["standard_error"]
+    eligible = [name for name in MODEL_SIMPLICITY_ORDER if stats[name]["mean"] <= one_se_limit]
+    selected = eligible[0] if improvement >= MIN_CV_MAE_IMPROVEMENT else "DummyRegressor"
+    rule = {
+        "name": "two_percent_gate_then_one_standard_error",
+        "metric": "mean clipped MAE across grouped training folds",
+        "std_definition": "sample standard deviation across folds (ddof=1)",
+        "standard_error_definition": "best model's fold MAE std / sqrt(number of folds)",
+        "fold_count": fold_count,
+        "minimum_relative_improvement": MIN_CV_MAE_IMPROVEMENT,
+        "best_model": best,
+        "best_cv_mae": best_mae,
+        "best_standard_error": stats[best]["standard_error"],
+        "one_se_limit": one_se_limit,
+        "relative_improvement_over_baseline": improvement,
+        "eligible_by_one_se": eligible,
+        "simplicity_order": list(MODEL_SIMPLICITY_ORDER),
+        "selected_model": selected,
+    }
+    return selected, stats, rule
+
+
+def run_model_selection(
+    X: pd.DataFrame, y: pd.Series, groups: pd.Series, *,
+    random_state: int = DEFAULT_RANDOM_STATE,
+) -> ModelSelectionResult:
+    """Compare all candidates on the same grouped training folds and select conservatively."""
     folds = build_grouped_folds(X, y, groups)
-    candidates = build_candidate_models()
+    candidates = build_candidate_models(include_tree=True, include_forest=True, random_state=random_state)
     results = {name: cross_validate_model(model, X, y, groups, folds) for name, model in candidates.items()}
-    baseline, linear = results["DummyRegressor"], results["LinearRegression"]
-    if not all(linear.clipped_metrics[key] < baseline.clipped_metrics[key] for key in ("mae", "rmse")):
-        tree = build_candidate_models(include_tree=True)["DecisionTreeRegressor"]
-        results["DecisionTreeRegressor"] = cross_validate_model(tree, X, y, groups, folds)
-    selected = "LinearRegression"
-    for name in results:
-        if name == "DummyRegressor":
-            continue
-        for metric in ("mae", "rmse"):
-            current, best = results[name].clipped_metrics[metric], results[selected].clipped_metrics[metric]
-            if not np.isclose(current, best, rtol=1e-9, atol=1e-12):
-                if current < best:
-                    selected = name
-                break
-        # Linear is visited first and wins when both metrics are effectively equal.
-    return ModelSelectionResult(results=results, selected_model=selected, folds=folds)
+    fold_mae = {
+        name: [fold.clipped_metrics["mae"] for fold in result.folds]
+        for name, result in results.items()
+    }
+    selected, stats, rule = select_model_by_fold_mae(fold_mae)
+    return ModelSelectionResult(
+        results=results, selected_model=selected, folds=folds,
+        cv_mae_stats=stats, selection_rule=rule,
+    )
 
 
 def print_model_selection_report(selection: ModelSelectionResult) -> None:
@@ -569,8 +630,10 @@ def print_model_selection_report(selection: ModelSelectionResult) -> None:
         print(f"{name} improvement over baseline, pooled clipped (%): {improvement}")
         if not all(result.clipped_metrics[key] < baseline.clipped_metrics[key] for key in ("mae", "rmse")):
             print(f"{name} did not improve both pooled clipped metrics over the baseline.")
-    print(f"Selected feature-based model: {selection.selected_model}. "
-          "Selection uses clipped MAE, then clipped RMSE, then simpler model for effective ties.")
+    print("Fold MAE mean, sample std and standard error:")
+    print(pd.DataFrame.from_dict(selection.cv_mae_stats, orient="index").to_string())
+    print(f"Selection rule: {selection.selection_rule}")
+    print(f"Selected model: {selection.selected_model}.")
     print("The selected configuration is ready for final training in Step 6. "
           "Stored results contain OOF predictions and metrics.")
 
@@ -600,8 +663,8 @@ def _validate_training_inputs(
     X_train: pd.DataFrame, y_train: pd.Series, groups_train: pd.Series | None = None
 ) -> None:
     """Require aligned, valid active observations for final training."""
-    if not isinstance(X_train, pd.DataFrame) or tuple(X_train.columns) != FEATURE_COLUMNS:
-        raise ValueError("X_train must contain exactly the seven official features in order.")
+    if not isinstance(X_train, pd.DataFrame) or tuple(X_train.columns) not in (FEATURE_COLUMNS, FEATURE_COLUMNS_8):
+        raise ValueError("X_train must contain the seven official features or those features plus demand_level in order.")
     if X_train.empty:
         raise ValueError("X_train must contain at least one observation.")
     if not isinstance(y_train, pd.Series) or y_train.name != TARGET_COLUMN:
@@ -616,7 +679,13 @@ def _validate_training_inputs(
         if not groups_train.map(lambda value: isinstance(value, str) and bool(value.strip())).all():
             raise ValueError("groups_train must contain nonempty scenario IDs.")
 
-    numeric = {field: _numeric_vector(X_train[field], field) for field in NUMERIC_FEATURES}
+    numeric_fields = NUMERIC_FEATURES_8 if "demand_level" in X_train else NUMERIC_FEATURES
+    numeric = {field: _numeric_vector(X_train[field], field) for field in numeric_fields}
+    if "demand_level" in X_train and (
+        not pd.api.types.is_integer_dtype(X_train["demand_level"].dtype)
+        or not X_train["demand_level"].isin(DEMAND_LEVEL_ENCODING.values()).all()
+    ):
+        raise ValueError("demand_level must be encoded as integer 0, 1, or 2.")
     if (numeric["price"] < 0).any():
         raise ValueError("price must be nonnegative.")
     if ((numeric["discount"] < 0) | (numeric["discount"] > 1)).any():
@@ -643,10 +712,16 @@ def _validate_training_inputs(
         raise ValueError("y_train must contain nonnegative units_sold values not exceeding stock.")
 
 
-def train_final_model(X_train: pd.DataFrame, y_train: pd.Series) -> Pipeline:
-    """Fit a fresh selected LinearRegression pipeline on validated training rows."""
+def train_final_model(
+    X_train: pd.DataFrame, y_train: pd.Series, model_name: str = "LinearRegression",
+    random_state: int = DEFAULT_RANDOM_STATE,
+) -> Pipeline:
+    """Fit a selected regressor on validated training rows."""
     _validate_training_inputs(X_train, y_train)
-    pipeline = build_model_pipeline(build_candidate_models()["LinearRegression"])
+    candidates = build_candidate_models(include_tree=True, include_forest=True, random_state=random_state)
+    if model_name not in candidates:
+        raise ValueError("model_name must be DummyRegressor, LinearRegression, DecisionTreeRegressor, or RandomForestRegressor.")
+    pipeline = build_model_pipeline(candidates[model_name], include_demand_level="demand_level" in X_train)
     pipeline.fit(X_train, y_train)
     return pipeline
 
@@ -654,17 +729,20 @@ def train_final_model(X_train: pd.DataFrame, y_train: pd.Series) -> Pipeline:
 def train_final_baseline(X_train: pd.DataFrame, y_train: pd.Series) -> Pipeline:
     """Fit a fresh mean DummyRegressor pipeline on the same kind of training rows."""
     _validate_training_inputs(X_train, y_train)
-    pipeline = build_model_pipeline(build_candidate_models()["DummyRegressor"])
+    pipeline = build_model_pipeline(
+        build_candidate_models()["DummyRegressor"], include_demand_level="demand_level" in X_train
+    )
     pipeline.fit(X_train, y_train)
     return pipeline
 
 
 def train_final_models(
-    X_train: pd.DataFrame, y_train: pd.Series, groups_train: pd.Series | None = None
+    X_train: pd.DataFrame, y_train: pd.Series, groups_train: pd.Series | None = None,
+    *, selected_model: str = "LinearRegression", random_state: int = DEFAULT_RANDOM_STATE,
 ) -> TrainingResult:
     """Fit independent final pipelines and summarize training-only predictions."""
     _validate_training_inputs(X_train, y_train, groups_train)
-    model_pipeline = train_final_model(X_train, y_train)
+    model_pipeline = train_final_model(X_train, y_train, selected_model, random_state)
     baseline_pipeline = train_final_baseline(X_train, y_train)
     for pipeline in (model_pipeline, baseline_pipeline):
         check_is_fitted(pipeline)
@@ -680,10 +758,7 @@ def train_final_models(
             or tuple(baseline_preprocessor.named_transformers_["categorical"].categories_[0]) != learned_categories):
         raise RuntimeError("The two fitted preprocessors disagree on their learned features.")
 
-    linear = model_pipeline.named_steps["model"]
-    if (linear.coef_.size != len(transformed_feature_names)
-            or not np.isfinite(linear.coef_).all() or not np.isfinite(linear.intercept_)):
-        raise ValueError("The fitted LinearRegression parameters must be finite and aligned with the features.")
+    _validate_approved_pipeline(model_pipeline)
     target_mean = float(y_train.mean())
     baseline_constant = float(np.ravel(baseline_pipeline.named_steps["model"].constant_)[0])
     if not np.isclose(baseline_constant, target_mean, rtol=1e-12, atol=1e-12):
@@ -693,7 +768,8 @@ def train_final_models(
     predictions["actual_units_sold"] = y_train.to_numpy()
     metrics = {}
     clipping_counts = {}
-    for name, pipeline in (("LinearRegression", model_pipeline), ("DummyRegressor", baseline_pipeline)):
+    pipelines = {selected_model: model_pipeline, "DummyRegressor": baseline_pipeline}
+    for name, pipeline in pipelines.items():
         raw = _numeric_vector(pipeline.predict(X_train), f"{name} training predictions")
         if raw.shape != (len(X_train),):
             raise ValueError(f"{name} must return one prediction per training observation.")
@@ -718,7 +794,7 @@ def train_final_models(
         examples[field] = predictions[field].iloc[example_positions].to_numpy()
     return TrainingResult(
         model_pipeline=model_pipeline, baseline_pipeline=baseline_pipeline,
-        selected_model="LinearRegression", baseline_model="DummyRegressor",
+        selected_model=selected_model, baseline_model="DummyRegressor",
         observation_count=len(X_train),
         scenario_count=groups_train.nunique() if groups_train is not None else None,
         target_mean=target_mean, feature_names=tuple(X_train.columns),
@@ -735,7 +811,7 @@ def print_training_report(
     invalid_input_checks: dict[str, bool] | None = None,
 ) -> None:
     """Print final-fit facts, optional verification, and separate evaluation stages."""
-    linear = result.model_pipeline.named_steps["model"]
+    model = result.model_pipeline.named_steps["model"]
     baseline = result.baseline_pipeline.named_steps["model"]
     preprocessor = result.model_pipeline.named_steps["preprocessor"]
     encoder = preprocessor.named_transformers_["categorical"]
@@ -748,17 +824,18 @@ def print_training_report(
           f"category={preprocessor.transformers_[1][2]}, remainder={preprocessor.remainder!r}, "
           f"handle_unknown={encoder.handle_unknown!r}, sparse_output={encoder.sparse_output}")
     print(f"Learned categories: {result.learned_categories}; transformed shape: {result.transformed_shape}")
-    print(f"Intercept: {linear.intercept_:.12g}; coefficients:")
-    for feature, coefficient in zip(result.transformed_feature_names, linear.coef_):
-        print(f"  {feature}: {coefficient:.12g}")
-    if hasattr(linear, "rank_"):
-        print(f"Design rank: {linear.rank_}; transformed features: {linear.n_features_in_}")
-    if hasattr(linear, "singular_"):
-        print(f"Singular values: {linear.singular_.tolist()}")
+    if hasattr(model, "coef_"):
+        print(f"Intercept: {model.intercept_:.12g}; coefficients:")
+        for feature, coefficient in zip(result.transformed_feature_names, model.coef_):
+            print(f"  {feature}: {coefficient:.12g}")
+        if hasattr(model, "rank_"):
+            print(f"Design rank: {model.rank_}; transformed features: {model.n_features_in_}")
+        if hasattr(model, "singular_"):
+            print(f"Singular values: {model.singular_.tolist()}")
     print(f"Baseline constant: {float(np.ravel(baseline.constant_)[0]):.12g}")
     print("Systematic training examples at evenly spaced row positions:")
     print(result.examples.to_string())
-    for name in ("LinearRegression", "DummyRegressor"):
+    for name in dict.fromkeys((result.selected_model, "DummyRegressor")):
         print(f"{name} in-sample training metrics: {result.training_metrics[name]}")
         print(f"{name} clipping counts: {result.clipping_counts[name]}")
     if selection is not None:
@@ -856,8 +933,8 @@ def evaluate_model(
     estimator = fitted_pipeline.named_steps["model"]
     check_is_fitted(preprocessor, attributes=["transformers_", "feature_names_in_"])
     check_is_fitted(estimator)
-    if not is_regressor(estimator) or tuple(preprocessor.feature_names_in_) != FEATURE_COLUMNS:
-        raise ValueError("fitted_pipeline must be a regressor fitted using the seven official features.")
+    if not is_regressor(estimator) or tuple(preprocessor.feature_names_in_) != tuple(X_test.columns):
+        raise ValueError("fitted_pipeline must be a regressor fitted using the supplied feature setup.")
     raw = _numeric_vector(fitted_pipeline.predict(X_test), "test predictions")
     if raw.shape != (len(X_test),):
         raise ValueError("The pipeline must return one prediction per test observation.")
@@ -974,7 +1051,7 @@ def print_evaluation_report(
     print("Clipped metrics across evaluation stages:")
     print(pd.DataFrame(stages).to_string(index=False))
     print("Synthetic results do not establish real-sales accuracy. No minimum accuracy threshold was specified.")
-    print("The approved model selection is unchanged; this report does not tune or select models.")
+    print("Selection used training-only folds; held-out metrics were reported afterward.")
 
 
 def _sha256_file(path: Path) -> str:
@@ -991,6 +1068,11 @@ def _model_metadata_path(model_path: Path) -> Path:
     return model_path.with_name(f"{model_path.stem}_metadata.json")
 
 
+def _reference_model_path(model_path: Path) -> Path:
+    """Name the seven-feature reference beside the eight-feature production model."""
+    return model_path.with_name(f"{model_path.stem}_reference_7{model_path.suffix}")
+
+
 def _dependency_versions() -> dict[str, str]:
     return {
         "python": platform.python_version(), "scikit_learn": sklearn.__version__,
@@ -1000,23 +1082,27 @@ def _dependency_versions() -> dict[str, str]:
 
 
 def _validate_approved_pipeline(pipeline: Pipeline) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Require the fitted, seven-feature LinearRegression pipeline approved for deployment."""
+    """Require a fitted supported regressor with either approved feature setup."""
     if not isinstance(pipeline, Pipeline) or tuple(pipeline.named_steps) != ("preprocessor", "model"):
         raise ValueError("Model must be a Pipeline with preprocessor and model steps.")
     preprocessor, model = pipeline.named_steps["preprocessor"], pipeline.named_steps["model"]
-    if not isinstance(preprocessor, ColumnTransformer) or type(model) is not LinearRegression:
-        raise ValueError("Model must use ColumnTransformer and LinearRegression.")
+    if not isinstance(preprocessor, ColumnTransformer) or type(model) not in (
+        DummyRegressor, LinearRegression, DecisionTreeRegressor, RandomForestRegressor
+    ):
+        raise ValueError("Model must use ColumnTransformer and a supported regressor.")
     check_is_fitted(pipeline)
     check_is_fitted(preprocessor, attributes=["transformers_", "feature_names_in_"])
-    check_is_fitted(model, attributes=["coef_", "intercept_"])
-    if tuple(preprocessor.feature_names_in_) != FEATURE_COLUMNS or preprocessor.remainder != "drop":
-        raise ValueError("Fitted preprocessing must use the seven official features and drop other columns.")
+    check_is_fitted(model)
+    feature_names = tuple(preprocessor.feature_names_in_)
+    if feature_names not in (FEATURE_COLUMNS, FEATURE_COLUMNS_8) or preprocessor.remainder != "drop":
+        raise ValueError("Fitted preprocessing must use seven or eight supported features and drop other columns.")
     if len(preprocessor.transformers_) != 2:
         raise ValueError("Fitted preprocessing must contain only numeric and category transformations.")
     numeric, categorical = preprocessor.transformers_
+    numeric_features = NUMERIC_FEATURES_8 if feature_names == FEATURE_COLUMNS_8 else NUMERIC_FEATURES
     if (numeric[0] != "numeric" or preprocessor.transformers[0][1] != "passthrough"
-            or tuple(numeric[2]) != NUMERIC_FEATURES):
-        raise ValueError("The six numeric features must pass through in the approved order.")
+            or tuple(numeric[2]) != numeric_features):
+        raise ValueError("The numeric features must pass through in the supported order.")
     if categorical[0] != "categorical" or tuple(categorical[2]) != CATEGORICAL_FEATURES:
         raise ValueError("Only category may use the categorical transformer.")
     encoder = categorical[1]
@@ -1028,21 +1114,24 @@ def _validate_approved_pipeline(pipeline: Pipeline) -> tuple[tuple[str, ...], tu
     if not learned_categories or set(learned_categories) - set(CATEGORY_RANGES):
         raise ValueError("The model learned unsupported or missing category values.")
     transformed_names = tuple(preprocessor.get_feature_names_out())
-    expected_names = tuple(f"numeric__{field}" for field in NUMERIC_FEATURES) + tuple(
+    expected_names = tuple(f"numeric__{field}" for field in numeric_features) + tuple(
         f"categorical__category_{category}" for category in learned_categories
     )
-    if transformed_names != expected_names or np.asarray(model.coef_).shape != (len(transformed_names),):
-        raise ValueError("Transformed features and LinearRegression coefficients must align.")
-    if not np.isfinite(model.coef_).all() or not np.isfinite(model.intercept_):
+    if transformed_names != expected_names or model.n_features_in_ != len(transformed_names):
+        raise ValueError("Transformed features and model inputs must align.")
+    if type(model) is LinearRegression and (
+        np.asarray(model.coef_).shape != (len(transformed_names),)
+        or not np.isfinite(model.coef_).all() or not np.isfinite(model.intercept_)
+    ):
         raise ValueError("LinearRegression coefficients and intercept must be finite.")
     return learned_categories, transformed_names
 
 
 def validate_prediction_inputs(
     *, price: float, discount: float, category: str, stock: int,
-    remaining_time: float, day: int, hour: int,
+    remaining_time: float, day: int, hour: int, demand_level: str | None = None,
 ) -> dict[str, int | float | str]:
-    """Validate exactly seven UTC features for one upcoming 15-minute interval."""
+    """Validate seven UTC features and optionally encode a pre-sale demand level."""
     for field, value in (("price", price), ("discount", discount), ("remaining_time", remaining_time)):
         if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
             raise ValueError(f"{field} must be a finite numeric value, excluding booleans.")
@@ -1069,24 +1158,33 @@ def validate_prediction_inputs(
         raise ValueError("day must be an integer from 0 to 6, Monday=0 (UTC).")
     if not 0 <= hour <= 23:
         raise ValueError("hour must be an integer from 0 to 23 (UTC).")
-    return dict(zip(FEATURE_COLUMNS, (price, discount, category, stock, remaining_time, day, hour)))
+    features = dict(zip(FEATURE_COLUMNS, (price, discount, category, stock, remaining_time, day, hour)))
+    if demand_level is not None:
+        if not isinstance(demand_level, str) or demand_level not in DEMAND_LEVEL_ENCODING:
+            raise ValueError("demand_level must be low, medium, or high.")
+        features["demand_level"] = DEMAND_LEVEL_ENCODING[demand_level]
+    return features
 
 
 def predict_demand(
     fitted_pipeline: Pipeline, *, price: float, discount: float, category: str,
     stock: int, remaining_time: float, day: int, hour: int,
+    demand_level: str | None = None,
 ) -> dict[str, float | int | bool | str | None]:
     """Predict expected units for 15 minutes from a trusted fitted pipeline."""
     features = validate_prediction_inputs(
         price=price, discount=discount, category=category, stock=stock,
-        remaining_time=remaining_time, day=day, hour=hour,
+        remaining_time=remaining_time, day=day, hour=hour, demand_level=demand_level,
     )
     _validate_approved_pipeline(fitted_pipeline)
+    expected_columns = tuple(fitted_pipeline.named_steps["preprocessor"].feature_names_in_)
+    if tuple(features) != expected_columns:
+        raise ValueError("demand_level is required for the eight-feature model and must be omitted for the seven-feature model.")
     reason = "expired" if remaining_time == 0 else "out_of_stock" if stock == 0 else None
     if reason is not None:
         return {"predicted_units_sold": 0.0, "raw_prediction": None,
                 "prediction_interval_minutes": INTERVAL_MINUTES, "available": False, "reason": reason}
-    raw = _numeric_vector(fitted_pipeline.predict(pd.DataFrame([features], columns=FEATURE_COLUMNS)), "prediction")
+    raw = _numeric_vector(fitted_pipeline.predict(pd.DataFrame([features], columns=expected_columns)), "prediction")
     if raw.shape != (1,):
         raise ValueError("The fitted model must return exactly one finite prediction.")
     clipped = clip_predictions(raw, [stock])
@@ -1100,13 +1198,16 @@ def _scenario_membership_hash(groups: pd.Series) -> str:
 
 def _build_approved_metadata(
     pipeline: Pipeline, split: ScenarioSplit, evaluation: EvaluationResult, dataset_sha256: str,
+    *, dataset_path: Path, selection: ModelSelectionResult,
+    candidate_comparison: dict[str, dict[str, dict[str, float]]],
 ) -> dict:
-    """Describe the frozen training split and held-out evaluation at full precision."""
+    """Record the actual dataset, training selection and held-out evaluation."""
     categories, transformed = _validate_approved_pipeline(pipeline)
     return {
         "metadata_schema_version": MODEL_METADATA_SCHEMA_VERSION,
         "project": "Akhir El-Yom (آخر اليوم)", "synthetic_data": True,
-        "algorithm": "LinearRegression", "estimator_parameters": pipeline.named_steps["model"].get_params(deep=False),
+        "algorithm": type(pipeline.named_steps["model"]).__name__,
+        "estimator_parameters": pipeline.named_steps["model"].get_params(deep=False),
         "prediction_interval_minutes": INTERVAL_MINUTES,
         "feature_names": list(FEATURE_COLUMNS),
         "feature_units_and_conventions": {
@@ -1118,7 +1219,7 @@ def _build_approved_metadata(
         "learned_categories": list(categories), "transformed_feature_names": list(transformed),
         "transformed_feature_count": len(transformed), "target_column": TARGET_COLUMN,
         "prediction_clipping_policy": "min(stock, max(0, raw_prediction)); no integer rounding",
-        "dataset_filename": DEFAULT_DATASET_PATH.name, "dataset_sha256": dataset_sha256,
+        "dataset_filename": dataset_path.name, "dataset_sha256": dataset_sha256,
         "training_observations": len(split.X_train), "testing_observations": len(split.X_test),
         "training_scenarios": split.groups_train.nunique(), "testing_scenarios": split.groups_test.nunique(),
         "training_scenario_membership_sha256": _scenario_membership_hash(split.groups_train),
@@ -1127,9 +1228,11 @@ def _build_approved_metadata(
         "code_file": Path(__file__).name, "code_sha256": _sha256_file(Path(__file__)),
         "dependency_versions": _dependency_versions(),
         "training_cv_clipped_metrics": {
-            "source": "Previously verified Step 5 grouped CV on training scenarios; full-precision values",
-            "models": APPROVED_CV_CLIPPED_METRICS,
+            "source": "Grouped cross-validation on training scenarios",
+            "models": {name: result.clipped_metrics for name, result in selection.results.items()},
         },
+        "selection_rule": selection.selection_rule,
+        "candidate_comparison": candidate_comparison,
         "final_heldout_metrics": {
             name: {"raw": result.raw_metrics, "clipped": result.clipped_metrics}
             for name, result in evaluation.results.items()
@@ -1138,7 +1241,7 @@ def _build_approved_metadata(
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "limitations": [
             "Metrics measure unseen synthetic scenarios from the simulator, not real customer sales.",
-            "The observed improvement over the mean baseline is limited.",
+            "Performance depends on the synthetic scenario distribution and may not beat the mean baseline.",
             "The model estimates a full 15-minute interval; shorter final intervals are not calibrated.",
             "Merchant price limits and remaining_time <= total_time require backend listing context.",
             "Valid inputs outside the training distribution may extrapolate unreliably.",
@@ -1167,7 +1270,7 @@ def _validate_model_metadata(metadata: dict, model_path: Path) -> None:
         r"[0-9a-f]{64}", metadata["model_artifact_sha256"]
     ):
         raise ValueError("Model metadata has no valid artifact SHA-256.")
-    if (metadata.get("algorithm") != "LinearRegression"
+    if (metadata.get("algorithm") not in MODEL_SIMPLICITY_ORDER
             or metadata.get("feature_names") != list(FEATURE_COLUMNS)
             or metadata.get("target_column") != TARGET_COLUMN
             or metadata.get("prediction_interval_minutes") != INTERVAL_MINUTES):
@@ -1176,13 +1279,11 @@ def _validate_model_metadata(metadata: dict, model_path: Path) -> None:
                   "testing_scenario_membership_sha256"):
         if not isinstance(metadata[field], str) or not re.fullmatch(r"[0-9a-f]{64}", metadata[field]):
             raise ValueError(f"Model metadata has an invalid {field}.")
-    if metadata["dataset_sha256"] != APPROVED_DATASET_SHA256 or (
-        metadata["training_scenario_membership_sha256"] != APPROVED_TRAIN_SCENARIOS_SHA256
-        or metadata["testing_scenario_membership_sha256"] != APPROVED_TEST_SCENARIOS_SHA256
-    ):
-        raise ValueError("Model metadata does not describe the approved dataset and scenario split.")
-    if (metadata["synthetic_data"] is not True or metadata["dataset_filename"] != DEFAULT_DATASET_PATH.name
-            or metadata["test_size"] != DEFAULT_TEST_SIZE or metadata["random_state"] != DEFAULT_RANDOM_STATE):
+    if (metadata["synthetic_data"] is not True or not isinstance(metadata["dataset_filename"], str)
+            or not metadata["dataset_filename"] or not isinstance(metadata["test_size"], (int, float))
+            or not 0 < metadata["test_size"] < 1
+            or isinstance(metadata["random_state"], bool) or not isinstance(metadata["random_state"], int)
+            or not 0 <= metadata["random_state"] < 2**32):
         raise ValueError("Model metadata has incompatible synthetic-data provenance.")
     if (any(not isinstance(metadata[field], int) or isinstance(metadata[field], bool) or metadata[field] <= 0
             for field in ("training_observations", "testing_observations", "training_scenarios", "testing_scenarios"))
@@ -1200,6 +1301,25 @@ def _validate_model_metadata(metadata: dict, model_path: Path) -> None:
             or not isinstance(metadata["final_heldout_metrics"], dict)
             or not isinstance(metadata["baseline_comparison"], dict)):
         raise ValueError("Model metadata has invalid evaluation results.")
+    if "selection_rule" in metadata or "candidate_comparison" in metadata:
+        rule = metadata.get("selection_rule")
+        comparison = metadata.get("candidate_comparison")
+        if (not isinstance(rule, dict) or rule.get("selected_model") != metadata["algorithm"]
+                or rule.get("name") != "two_percent_gate_then_one_standard_error"
+                or not isinstance(comparison, dict)
+                or set(comparison) != set(MODEL_SIMPLICITY_ORDER)):
+            raise ValueError("Model metadata has invalid candidate selection results.")
+        for name in MODEL_SIMPLICITY_ORDER:
+            scores = comparison[name]
+            if not isinstance(scores, dict) or set(scores) != {"cv", "heldout"}:
+                raise ValueError(f"Model metadata has invalid comparison scores for {name}.")
+            for stage, required_scores in (("cv", {"mae", "mae_std", "mae_se", "rmse", "r2"}),
+                                           ("heldout", {"mae", "rmse", "r2"})):
+                values = scores[stage]
+                if (not isinstance(values, dict) or not required_scores <= values.keys()
+                        or any(isinstance(values[key], bool) or not isinstance(values[key], (int, float))
+                               or not isfinite(values[key]) for key in required_scores)):
+                    raise ValueError(f"Model metadata has invalid {stage} scores for {name}.")
     try:
         created = datetime.fromisoformat(metadata["created_utc"].replace("Z", "+00:00"))
     except (AttributeError, TypeError, ValueError) as error:
@@ -1208,7 +1328,106 @@ def _validate_model_metadata(metadata: dict, model_path: Path) -> None:
         raise ValueError("Model metadata creation timestamp must be UTC.")
     versions = metadata.get("dependency_versions")
     if not isinstance(versions, dict) or any(versions.get(name) != current for name, current in _dependency_versions().items()):
-        raise RuntimeError("Model dependency versions differ from this Python environment; rebuild using the approved setup.")
+        raise RuntimeError("Model dependency versions differ from this Python environment; retrain in this environment.")
+
+
+def _validate_bundle_metadata(metadata: dict, model_path: Path) -> dict:
+    """Validate a shared metadata record before loading either model artifact."""
+    if not isinstance(metadata, dict) or metadata.get("metadata_schema_version") != MODEL_BUNDLE_SCHEMA_VERSION:
+        raise ValueError("Unsupported model bundle metadata.")
+    setups = metadata.get("feature_setups")
+    if (not isinstance(setups, dict) or set(setups) != {"seven_features", "eight_features"}
+            or metadata.get("production_setup") != "eight_features"
+            or metadata.get("feature_encoding") != DEMAND_LEVEL_ENCODING):
+        raise ValueError("Model bundle has invalid feature setup information.")
+    for field in ("dataset_sha256", "code_sha256"):
+        if not isinstance(metadata.get(field), str) or not re.fullmatch(r"[0-9a-f]{64}", metadata[field]):
+            raise ValueError(f"Model bundle has an invalid {field}.")
+    versions = metadata.get("dependency_versions")
+    if not isinstance(versions, dict) or versions != _dependency_versions():
+        raise RuntimeError("Model dependency versions differ from this Python environment; retrain in this environment.")
+    filenames = []
+    for label, expected_features in (("seven_features", FEATURE_COLUMNS), ("eight_features", FEATURE_COLUMNS_8)):
+        entry = setups[label]
+        if (not isinstance(entry, dict) or entry.get("feature_names") != list(expected_features)
+                or entry.get("selected_model") not in MODEL_SIMPLICITY_ORDER
+                or not isinstance(entry.get("selection_rule"), dict)
+                or entry["selection_rule"].get("selected_model") != entry["selected_model"]
+                or entry["selection_rule"].get("name") != "two_percent_gate_then_one_standard_error"
+                or not isinstance(entry.get("candidate_comparison"), dict)
+                or set(entry["candidate_comparison"]) != set(MODEL_SIMPLICITY_ORDER)
+                or not isinstance(entry.get("model_artifact_filename"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("model_artifact_sha256")))):
+            raise ValueError(f"Model bundle has invalid {label} results.")
+        filenames.append(entry["model_artifact_filename"])
+        for scores in entry["candidate_comparison"].values():
+            if not isinstance(scores, dict) or set(scores) != {"cv", "heldout"}:
+                raise ValueError(f"Model bundle has invalid {label} scores.")
+            for stage, required in (("cv", {"mae", "mae_std", "mae_se", "rmse", "r2"}),
+                                    ("heldout", {"mae", "rmse", "r2"})):
+                values = scores[stage]
+                if (not isinstance(values, dict) or not required <= values.keys()
+                        or any(isinstance(values[key], bool) or not isinstance(values[key], (int, float))
+                               or not isfinite(values[key]) for key in required)):
+                    raise ValueError(f"Model bundle has invalid {label} {stage} metrics.")
+    if len(set(filenames)) != 2 or model_path.name not in filenames:
+        raise ValueError("Model bundle does not identify this artifact uniquely.")
+    return next(entry for entry in setups.values() if entry["model_artifact_filename"] == model_path.name)
+
+
+def _save_model_bundle(
+    production_pipeline: Pipeline, reference_pipeline: Pipeline,
+    model_path: Path, metadata: dict, *, overwrite: bool,
+) -> tuple[Path, Path]:
+    """Save both fitted models with one shared metadata file beside them."""
+    reference_path = _reference_model_path(model_path)
+    metadata_path = _model_metadata_path(model_path)
+    destinations = (model_path, reference_path, metadata_path)
+    if not overwrite and any(path.exists() for path in destinations):
+        raise FileExistsError("Model bundle already exists; pass overwrite=True to replace it.")
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = []
+    created = []
+    try:
+        record = json.loads(json.dumps(metadata, allow_nan=False))
+        for label, pipeline, destination in (
+            ("eight_features", production_pipeline, model_path),
+            ("seven_features", reference_pipeline, reference_path),
+        ):
+            _validate_approved_pipeline(pipeline)
+            with tempfile.NamedTemporaryFile(dir=model_path.parent, prefix=".demand-bundle-",
+                                             suffix=".joblib", delete=False) as stream:
+                model_temp = Path(stream.name)
+            temporary.append(model_temp)
+            dumped = joblib.dump(pipeline, model_temp, compress=3)
+            if len(dumped) != 1 or Path(dumped[0]) != model_temp:
+                raise RuntimeError("Joblib must produce exactly one artifact per feature setup.")
+            entry = record["feature_setups"][label]
+            entry["model_artifact_filename"] = destination.name
+            entry["model_artifact_sha256"] = _sha256_file(model_temp)
+        _validate_bundle_metadata(record, model_path)
+        _validate_bundle_metadata(record, reference_path)
+        with tempfile.NamedTemporaryFile(dir=model_path.parent, prefix=".demand-bundle-",
+                                         suffix=".json", mode="w", encoding="utf-8",
+                                         newline="\n", delete=False) as stream:
+            metadata_temp = Path(stream.name)
+            json.dump(record, stream, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
+            stream.write("\n")
+        temporary.append(metadata_temp)
+        for source, destination in zip(temporary, destinations):
+            if overwrite:
+                os.replace(source, destination)
+            else:
+                source.rename(destination)
+                created.append(destination)
+    except Exception:
+        for destination in created:
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        for source in temporary:
+            source.unlink(missing_ok=True)
+    return model_path, metadata_path
 
 
 def save_demand_model(
@@ -1270,6 +1489,9 @@ def load_demand_model(path: str | Path | None = None) -> Pipeline:
     """
     model_path = DEFAULT_MODEL_PATH if path is None else Path(path).resolve()
     metadata_path = _model_metadata_path(model_path)
+    if not metadata_path.is_file() and model_path.stem.endswith("_reference_7"):
+        production = model_path.with_name(model_path.stem.removesuffix("_reference_7") + model_path.suffix)
+        metadata_path = _model_metadata_path(production)
     if not model_path.is_file():
         raise FileNotFoundError(f"Model artifact not found: {model_path}")
     if not metadata_path.is_file():
@@ -1279,43 +1501,133 @@ def load_demand_model(path: str | Path | None = None) -> Pipeline:
             metadata = json.load(stream)
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"Cannot read valid model metadata: {metadata_path}") from error
-    _validate_model_metadata(metadata, model_path)
-    if _sha256_file(model_path) != metadata["model_artifact_sha256"]:
+    if metadata.get("metadata_schema_version") == MODEL_BUNDLE_SCHEMA_VERSION:
+        entry = _validate_bundle_metadata(metadata, model_path)
+    else:
+        _validate_model_metadata(metadata, model_path)
+        entry = metadata
+    if _sha256_file(model_path) != entry["model_artifact_sha256"]:
         raise ValueError("Model artifact SHA-256 does not match its metadata.")
     try:
         pipeline = joblib.load(model_path)
     except Exception as error:
         raise ValueError("Trusted project model artifact could not be deserialized.") from error
     categories, transformed = _validate_approved_pipeline(pipeline)
-    if (list(categories) != metadata["learned_categories"]
-            or list(transformed) != metadata["transformed_feature_names"]
-            or pipeline.named_steps["model"].get_params(deep=False) != metadata.get("estimator_parameters")):
+    expected_algorithm = entry.get("selected_model", entry.get("algorithm"))
+    if (type(pipeline.named_steps["model"]).__name__ != expected_algorithm
+            or list(pipeline.named_steps["preprocessor"].feature_names_in_) != entry["feature_names"]
+            or list(categories) != entry["learned_categories"]
+            or list(transformed) != entry["transformed_feature_names"]
+            or pipeline.named_steps["model"].get_params(deep=False) != entry.get("estimator_parameters")):
         raise ValueError("Loaded model disagrees with its recorded metadata.")
     return pipeline
 
 
+def _compare_all_candidates(
+    split: ScenarioSplit, selection: ModelSelectionResult,
+    training: TrainingResult, evaluation: EvaluationResult, random_state: int,
+) -> dict[str, dict[str, dict[str, float]]]:
+    """Measure every candidate on the same held-out scenarios after selection."""
+    comparison = {}
+    for name in MODEL_SIMPLICITY_ORDER:
+        heldout = evaluation.results.get(name)
+        if heldout is None:
+            pipeline = train_final_model(split.X_train, split.y_train, name, random_state)
+            heldout = evaluate_model(pipeline, split.X_test, split.y_test)
+        cv_result = selection.results[name]
+        cv_stats = selection.cv_mae_stats[name]
+        comparison[name] = {
+            "cv": {
+                "mae": cv_stats["mean"], "mae_std": cv_stats["std"],
+                "mae_se": cv_stats["standard_error"],
+                "rmse": cv_result.clipped_metrics["rmse"],
+                "r2": float(r2_score(split.y_train, cv_result.clipped_predictions)),
+            },
+            "heldout": {
+                **heldout.clipped_metrics,
+                "r2": float(r2_score(split.y_test, heldout.clipped_predictions)),
+            },
+        }
+    return comparison
+
+
 def create_approved_demand_artifact(
     path: str | Path | None = None, *, overwrite: bool = False,
+    dataset_path: str | Path | None = None, random_state: int = DEFAULT_RANDOM_STATE,
 ) -> tuple[Path, Path]:
-    """Explicitly recreate, evaluate and save the frozen synthetic training configuration."""
+    """Train seven- and eight-feature variants; publish the eight-feature selection."""
     model_path = DEFAULT_MODEL_PATH if path is None else Path(path).resolve()
-    if not overwrite and (model_path.exists() or _model_metadata_path(model_path).exists()):
-        raise FileExistsError("Model or metadata already exists; pass overwrite=True to replace both.")
-    dataset_sha256 = _sha256_file(DEFAULT_DATASET_PATH)
-    if dataset_sha256 != APPROVED_DATASET_SHA256:
-        raise ValueError("The approved synthetic dataset checksum has changed.")
-    frame = load_dataset()
-    split = split_by_scenario(frame, test_size=DEFAULT_TEST_SIZE, random_state=DEFAULT_RANDOM_STATE)
-    if (_scenario_membership_hash(split.groups_train) != APPROVED_TRAIN_SCENARIOS_SHA256
-            or _scenario_membership_hash(split.groups_test) != APPROVED_TEST_SCENARIOS_SHA256
-            or set(split.groups_train) & set(split.groups_test)):
-        raise ValueError("The approved training/testing scenario split has changed.")
-    training = train_final_models(split.X_train, split.y_train, split.groups_train)
-    evaluation = evaluate_final_models(
-        training, split.X_test, split.y_test, split.groups_test, groups_train=split.groups_train
+    destinations = (model_path, _reference_model_path(model_path), _model_metadata_path(model_path))
+    if not overwrite and any(destination.exists() for destination in destinations):
+        raise FileExistsError("Model bundle already exists; pass overwrite=True to replace it.")
+    source = DEFAULT_DATASET_PATH if dataset_path is None else Path(dataset_path).resolve()
+    frame = load_dataset(source)
+    setups = {}
+    selected_pipelines = {}
+    partitions = None
+    for label, include_demand_level in (("seven_features", False), ("eight_features", True)):
+        split = split_by_scenario(
+            frame, test_size=DEFAULT_TEST_SIZE, random_state=random_state,
+            include_demand_level=include_demand_level,
+        )
+        membership = (
+            _scenario_membership_hash(split.groups_train),
+            _scenario_membership_hash(split.groups_test),
+        )
+        if partitions is None:
+            partitions = membership
+        elif membership != partitions:
+            raise RuntimeError("Feature setups must use identical training and held-out scenarios.")
+        selection = run_model_selection(
+            split.X_train, split.y_train, split.groups_train, random_state=random_state
+        )
+        training = train_final_models(
+            split.X_train, split.y_train, split.groups_train,
+            selected_model=selection.selected_model, random_state=random_state,
+        )
+        evaluation = evaluate_final_models(
+            training, split.X_test, split.y_test, split.groups_test, groups_train=split.groups_train
+        )
+        categories, transformed = _validate_approved_pipeline(training.model_pipeline)
+        setups[label] = {
+            "role": "production" if include_demand_level else "reference",
+            "feature_names": list(split.X_train.columns),
+            "selected_model": selection.selected_model,
+            "selection_rule": selection.selection_rule,
+            "candidate_comparison": _compare_all_candidates(
+                split, selection, training, evaluation, random_state
+            ),
+            "training_observations": len(split.X_train),
+            "testing_observations": len(split.X_test),
+            "learned_categories": list(categories),
+            "transformed_feature_names": list(transformed),
+            "estimator_parameters": training.model_pipeline.named_steps["model"].get_params(deep=False),
+        }
+        selected_pipelines[label] = training.model_pipeline
+
+    metadata = {
+        "metadata_schema_version": MODEL_BUNDLE_SCHEMA_VERSION,
+        "project": "Akhir El-Yom (آخر اليوم)", "synthetic_data": True,
+        "dataset_filename": source.name, "dataset_sha256": _sha256_file(source),
+        "test_size": DEFAULT_TEST_SIZE, "random_state": random_state,
+        "training_scenario_membership_sha256": partitions[0],
+        "testing_scenario_membership_sha256": partitions[1],
+        "production_setup": "eight_features",
+        "feature_encoding": DEMAND_LEVEL_ENCODING,
+        "feature_setups": setups,
+        "code_file": Path(__file__).name, "code_sha256": _sha256_file(Path(__file__)),
+        "dependency_versions": _dependency_versions(),
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "limitations": [
+            "Synthetic scenario metrics do not establish real-sales accuracy.",
+            "The eight-feature model requires a demand level estimated before the selling interval.",
+            "Using observed sales or a demand label derived from the upcoming interval would leak the target.",
+        ],
+    }
+    return _save_model_bundle(
+        selected_pipelines["eight_features"], selected_pipelines["seven_features"],
+        model_path, metadata, overwrite=overwrite,
     )
-    metadata = _build_approved_metadata(training.model_pipeline, split, evaluation, dataset_sha256)
-    return save_demand_model(training.model_pipeline, model_path, overwrite=overwrite, metadata=metadata)
 
 
 def print_eda_report(frame: pd.DataFrame) -> None:

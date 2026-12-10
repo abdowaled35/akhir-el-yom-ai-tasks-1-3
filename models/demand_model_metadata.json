@@ -25,6 +25,7 @@
   "code_file": "demand_model.py",
   "code_sha256": "703554af37ab5a293867ac17b5e1fa20770c5971f3ffc752b15bef7654e88dfb",
   "created_utc": "2026-12-03T00:24:49Z",
+  "dataset_path": "data/synthetic_sales.csv",
   "dataset_filename": "synthetic_sales.csv",
   "dataset_sha256": "c0e8c5cabf53576475d52d0042eee03a054d869aa7d9bed51cba727eea4c7577",
   "dependency_versions": {

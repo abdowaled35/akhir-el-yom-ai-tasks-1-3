@@ -1,0 +1,284 @@
+{
+  "code_file": "demand_model.py",
+  "code_sha256": "cc02b583dc08a41b7eb7bcd8ee64e483f7fa0fc1da53a9860b13d743987591c3",
+  "created_utc": "2026-12-10T13:11:04Z",
+  "dataset_path": "data/published/synthetic_sales.csv",
+  "dataset_filename": "synthetic_sales.csv",
+  "dataset_sha256": "2f4a21978bd9f4dd1e97475f9eb5a3baf55fb2b00d9443ef96b501e570304285",
+  "dependency_versions": {
+    "joblib": "1.6.0",
+    "numpy": "2.3.5",
+    "pandas": "3.0.1",
+    "python": "3.12.14",
+    "scikit_learn": "1.9.1",
+    "scipy": "1.18.1"
+  },
+  "feature_encoding": {
+    "high": 2,
+    "low": 0,
+    "medium": 1
+  },
+  "feature_setups": {
+    "eight_features": {
+      "candidate_comparison": {
+        "DecisionTreeRegressor": {
+          "cv": {
+            "mae": 0.9129470132633577,
+            "mae_se": 0.014036019277079845,
+            "mae_std": 0.03138549323704799,
+            "r2": 0.1529940222623768,
+            "rmse": 1.1778155107241273
+          },
+          "heldout": {
+            "mae": 0.9238414733424699,
+            "r2": 0.21865300178364067,
+            "rmse": 1.2058726101090453
+          }
+        },
+        "DummyRegressor": {
+          "cv": {
+            "mae": 1.0035294097274732,
+            "mae_se": 0.018900913243115526,
+            "mae_std": 0.042263726848432326,
+            "r2": 0.003672921642169369,
+            "rmse": 1.2774237857248179
+          },
+          "heldout": {
+            "mae": 1.0544968508968824,
+            "r2": -0.00034621414165592057,
+            "rmse": 1.3644405671401127
+          }
+        },
+        "LinearRegression": {
+          "cv": {
+            "mae": 0.9057949457577228,
+            "mae_se": 0.014709543137672344,
+            "mae_std": 0.03289153837380091,
+            "r2": 0.16254926041439255,
+            "rmse": 1.171153085184249
+          },
+          "heldout": {
+            "mae": 0.9191095961786542,
+            "r2": 0.22535256778012203,
+            "rmse": 1.200691675439439
+          }
+        },
+        "RandomForestRegressor": {
+          "cv": {
+            "mae": 0.9268360501731738,
+            "mae_se": 0.018096802705577064,
+            "mae_std": 0.040465681025072434,
+            "r2": 0.13563221951069393,
+            "rmse": 1.1898256212707854
+          },
+          "heldout": {
+            "mae": 0.9324536665276124,
+            "r2": 0.21387060261060276,
+            "rmse": 1.2095573792381402
+          }
+        }
+      },
+      "estimator_parameters": {
+        "copy_X": true,
+        "fit_intercept": true,
+        "n_jobs": null,
+        "positive": false,
+        "tol": 1e-06
+      },
+      "feature_names": [
+        "price",
+        "discount",
+        "category",
+        "stock",
+        "remaining_time",
+        "day",
+        "hour",
+        "demand_level"
+      ],
+      "learned_categories": [
+        "bakery",
+        "dairy",
+        "fruits",
+        "meals"
+      ],
+      "model_artifact_filename": "published_original_production.joblib",
+      "model_artifact_sha256": "c8c3b62fda17093464c626907d8f5e489d9178151c1321c44fc5a31be6c15759",
+      "role": "production",
+      "selected_model": "LinearRegression",
+      "selection_rule": {
+        "best_cv_mae": 0.9057949457577228,
+        "best_model": "LinearRegression",
+        "best_standard_error": 0.014709543137672344,
+        "eligible_by_one_se": [
+          "LinearRegression",
+          "DecisionTreeRegressor"
+        ],
+        "fold_count": 5,
+        "metric": "mean clipped MAE across grouped training folds",
+        "minimum_relative_improvement": 0.02,
+        "name": "two_percent_gate_then_one_standard_error",
+        "one_se_limit": 0.9205044888953952,
+        "relative_improvement_over_baseline": 0.09739073217225588,
+        "selected_model": "LinearRegression",
+        "simplicity_order": [
+          "DummyRegressor",
+          "LinearRegression",
+          "DecisionTreeRegressor",
+          "RandomForestRegressor"
+        ],
+        "standard_error_definition": "best model's fold MAE std / sqrt(number of folds)",
+        "std_definition": "sample standard deviation across folds (ddof=1)"
+      },
+      "testing_observations": 3944,
+      "training_observations": 12760,
+      "transformed_feature_names": [
+        "numeric__price",
+        "numeric__discount",
+        "numeric__stock",
+        "numeric__remaining_time",
+        "numeric__day",
+        "numeric__hour",
+        "numeric__demand_level",
+        "categorical__category_bakery",
+        "categorical__category_dairy",
+        "categorical__category_fruits",
+        "categorical__category_meals"
+      ]
+    },
+    "seven_features": {
+      "candidate_comparison": {
+        "DecisionTreeRegressor": {
+          "cv": {
+            "mae": 1.0155301568668096,
+            "mae_se": 0.0195913242014165,
+            "mae_std": 0.04380753268360407,
+            "r2": -0.013036961973677652,
+            "rmse": 1.2880913900855175
+          },
+          "heldout": {
+            "mae": 1.053587009388473,
+            "r2": -0.013776515046873827,
+            "rmse": 1.373569282184764
+          }
+        },
+        "DummyRegressor": {
+          "cv": {
+            "mae": 1.0035294097274732,
+            "mae_se": 0.018900913243115526,
+            "mae_std": 0.042263726848432326,
+            "r2": 0.003672921642169369,
+            "rmse": 1.2774237857248179
+          },
+          "heldout": {
+            "mae": 1.0544968508968824,
+            "r2": -0.00034621414165592057,
+            "rmse": 1.3644405671401127
+          }
+        },
+        "LinearRegression": {
+          "cv": {
+            "mae": 0.9962277878062457,
+            "mae_se": 0.017074308377939728,
+            "mae_std": 0.038179314201867404,
+            "r2": 0.008343840943629943,
+            "rmse": 1.2744258981749927
+          },
+          "heldout": {
+            "mae": 1.038812893409128,
+            "r2": 0.017575009271049713,
+            "rmse": 1.3521633412548435
+          }
+        },
+        "RandomForestRegressor": {
+          "cv": {
+            "mae": 1.018506354693376,
+            "mae_se": 0.018193472875949177,
+            "mae_std": 0.040681842097420956,
+            "r2": -0.02272077175559195,
+            "rmse": 1.2942333003299507
+          },
+          "heldout": {
+            "mae": 1.057390824894079,
+            "r2": 0.008964083279807245,
+            "rmse": 1.3580762487571414
+          }
+        }
+      },
+      "estimator_parameters": {
+        "constant": null,
+        "quantile": null,
+        "strategy": "mean"
+      },
+      "feature_names": [
+        "price",
+        "discount",
+        "category",
+        "stock",
+        "remaining_time",
+        "day",
+        "hour"
+      ],
+      "learned_categories": [
+        "bakery",
+        "dairy",
+        "fruits",
+        "meals"
+      ],
+      "model_artifact_filename": "published_original_production_reference_7.joblib",
+      "model_artifact_sha256": "26a1feed4083292551baa07b9b0b9a0a999df9aac7af0e93df3e45169484c760",
+      "role": "reference",
+      "selected_model": "DummyRegressor",
+      "selection_rule": {
+        "best_cv_mae": 0.9962277878062457,
+        "best_model": "LinearRegression",
+        "best_standard_error": 0.017074308377939728,
+        "eligible_by_one_se": [
+          "DummyRegressor",
+          "LinearRegression"
+        ],
+        "fold_count": 5,
+        "metric": "mean clipped MAE across grouped training folds",
+        "minimum_relative_improvement": 0.02,
+        "name": "two_percent_gate_then_one_standard_error",
+        "one_se_limit": 1.0133020961841854,
+        "relative_improvement_over_baseline": 0.00727594214026115,
+        "selected_model": "DummyRegressor",
+        "simplicity_order": [
+          "DummyRegressor",
+          "LinearRegression",
+          "DecisionTreeRegressor",
+          "RandomForestRegressor"
+        ],
+        "standard_error_definition": "best model's fold MAE std / sqrt(number of folds)",
+        "std_definition": "sample standard deviation across folds (ddof=1)"
+      },
+      "testing_observations": 3944,
+      "training_observations": 12760,
+      "transformed_feature_names": [
+        "numeric__price",
+        "numeric__discount",
+        "numeric__stock",
+        "numeric__remaining_time",
+        "numeric__day",
+        "numeric__hour",
+        "categorical__category_bakery",
+        "categorical__category_dairy",
+        "categorical__category_fruits",
+        "categorical__category_meals"
+      ]
+    }
+  },
+  "limitations": [
+    "Synthetic scenario metrics do not establish real-sales accuracy.",
+    "The eight-feature model requires a demand level estimated before the selling interval.",
+    "Using observed sales or a demand label derived from the upcoming interval would leak the target."
+  ],
+  "metadata_schema_version": "2.0",
+  "production_setup": "eight_features",
+  "project": "Akhir El-Yom (آخر اليوم)",
+  "random_state": 42,
+  "synthetic_data": true,
+  "test_size": 0.2,
+  "testing_scenario_membership_sha256": "8a6970953a81e77440bcb0c67c415b02dd69a6e74389bbb786b8f00283c83470",
+  "training_scenario_membership_sha256": "19d343fab9893713c23ff249be4db40c60103c046569329480f9f8feeab24ca5"
+}

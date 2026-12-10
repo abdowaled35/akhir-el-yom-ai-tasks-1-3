@@ -1,0 +1,107 @@
+{
+  "status": "historical_mixed_sources_not_current_deliverable",
+  "synthetic": true,
+  "seed": 42,
+  "test_fraction_of_scenarios": 0.2,
+  "prediction_interval_minutes": 15,
+  "target": "units_sold",
+  "postprocessing": "clip continuous predictions to [0, stock], without rounding",
+  "feature_sets": {
+    "official_7": [
+      "price",
+      "discount",
+      "category",
+      "stock",
+      "remaining_time",
+      "day",
+      "hour"
+    ],
+    "with_demand_level": [
+      "price",
+      "discount",
+      "category",
+      "stock",
+      "remaining_time",
+      "day",
+      "hour",
+      "demand_level"
+    ]
+  },
+  "demand_level_source": "The interval's demand column, known before selling in this synthetic simulator.",
+  "model_settings": {
+    "Baseline": {
+      "constant": null,
+      "quantile": null,
+      "strategy": "mean"
+    },
+    "Linear Regression": {
+      "copy_X": true,
+      "fit_intercept": true,
+      "n_jobs": null,
+      "positive": false,
+      "tol": 1e-06
+    },
+    "Decision Tree": {
+      "ccp_alpha": 0.0,
+      "criterion": "squared_error",
+      "max_depth": 8,
+      "max_features": null,
+      "max_leaf_nodes": null,
+      "min_impurity_decrease": 0.0,
+      "min_samples_leaf": 20,
+      "min_samples_split": 2,
+      "min_weight_fraction_leaf": 0.0,
+      "monotonic_cst": null,
+      "random_state": 42,
+      "splitter": "best"
+    },
+    "Random Forest": {
+      "bootstrap": true,
+      "ccp_alpha": 0.0,
+      "criterion": "squared_error",
+      "max_depth": 8,
+      "max_features": 1.0,
+      "max_leaf_nodes": null,
+      "max_samples": null,
+      "min_impurity_decrease": 0.0,
+      "min_samples_leaf": 20,
+      "min_samples_split": 2,
+      "min_weight_fraction_leaf": 0.0,
+      "monotonic_cst": null,
+      "n_estimators": 120,
+      "n_jobs": 1,
+      "oob_score": false,
+      "random_state": 42,
+      "verbose": 0,
+      "warm_start": false
+    }
+  },
+  "datasets": {
+    "original_task3": {
+      "path": "data/synthetic_sales.csv",
+      "sha256": "c0e8c5cabf53576475d52d0042eee03a054d869aa7d9bed51cba727eea4c7577",
+      "observations": 16797,
+      "train_rows": 12819,
+      "test_rows": 3978,
+      "train_scenarios": 192,
+      "test_scenarios": 48,
+      "test_zero_sales_fraction": 0.28833584715937655,
+      "test_target_variance": 1.8372750100414017,
+      "train_scenario_ids_sha256": "19d343fab9893713c23ff249be4db40c60103c046569329480f9f8feeab24ca5",
+      "test_scenario_ids_sha256": "8a6970953a81e77440bcb0c67c415b02dd69a6e74389bbb786b8f00283c83470"
+    },
+    "published_cairo_peaks": {
+      "path": "data/published/cairo_peaks/synthetic_sales.csv",
+      "sha256": "aa158f9fb8862ab0602a97b8f965481f15e86ddb18278cc59df3dd82dacc7e94",
+      "observations": 15230,
+      "train_rows": 11689,
+      "test_rows": 3541,
+      "train_scenarios": 192,
+      "test_scenarios": 48,
+      "test_zero_sales_fraction": 0.24286924597571308,
+      "test_target_variance": 2.146184275682586,
+      "train_scenario_ids_sha256": "19d343fab9893713c23ff249be4db40c60103c046569329480f9f8feeab24ca5",
+      "test_scenario_ids_sha256": "8a6970953a81e77440bcb0c67c415b02dd69a6e74389bbb786b8f00283c83470"
+    }
+  }
+}
