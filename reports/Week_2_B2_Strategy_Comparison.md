@@ -44,6 +44,8 @@ This sweep is a sensitivity analysis of the existing heuristic, not a tuned prod
 python b2_sensitivity.py --scenario-count 240 --seed 2027 --output-dir results/b2 --overwrite
 ```
 
+The production linear model has a positive `price` coefficient (+0.00235) and a positive `discount` coefficient (+1.64906 per full discount fraction). These are conditional regression coefficients, not standalone causal price effects: price and discount are tied by the product's base price, and products differ in base price and category. For every optimizer candidate, the model receives the rounded or capped price **and its matching effective discount** from the same pricing-engine quote. A regression test checks the actual model-call arguments, including a prior-price cap.
+
 ## Figures and reproducibility
 
 All four figures below are labelled **Synthetic simulation** and use these five strategies on the same 240 scenarios:

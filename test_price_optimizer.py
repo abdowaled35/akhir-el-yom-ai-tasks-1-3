@@ -3,8 +3,9 @@
 import math
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from portable_demand import load_portable_model
+from portable_demand import load_portable_model, predict_portable_demand
 from price_optimizer import optimize_price
 from pricing_engine import PricingBoundsNotApplicable
 
@@ -59,6 +60,32 @@ class PriceOptimizerTests(unittest.TestCase):
         self.assertTrue(all(item["current_price"] <= 55.0 for item in result["candidates"]))
         with self.assertRaises(PricingBoundsNotApplicable):
             self.optimize(last_published_price=35.0)
+
+    def test_model_receives_matching_price_and_effective_discount(self):
+        for last_price in (None, 55.0):
+            with self.subTest(last_published_price=last_price):
+                seen_pairs = []
+
+                def record_prediction(model, **values):
+                    seen_pairs.append((values["price"], values["discount"]))
+                    return predict_portable_demand(model, **values)
+
+                with patch("price_optimizer.predict_portable_demand", side_effect=record_prediction):
+                    result = self.optimize(base_price=100.03, last_published_price=last_price)
+
+                candidates = {item["current_price"]: item["discount"]
+                              for item in result["candidates"]}
+                self.assertEqual(len(seen_pairs), len(candidates))
+                for price, discount in seen_pairs:
+                    self.assertIn(price, candidates)
+                    self.assertEqual(discount, candidates[price])
+                    self.assertAlmostEqual(discount, (100.03 - price) / 100.03, places=12)
+                if last_price is not None:
+                    self.assertIn(last_price, candidates)
+                    self.assertNotAlmostEqual(candidates[last_price], self.inputs["min_discount"])
+                else:
+                    self.assertNotAlmostEqual(candidates[max(candidates)],
+                                              self.inputs["min_discount"])
 
     def test_equal_discount_limits_produce_one_legal_price(self):
         result = self.optimize(min_discount=0.30, max_discount=0.30)
