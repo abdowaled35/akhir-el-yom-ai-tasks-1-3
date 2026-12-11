@@ -2,6 +2,8 @@
 
 Akhir El-Yom helps merchants price surplus products before their listings expire. This repository contains the Python pricing engine (Task 1), a synthetic 15-minute sales simulator (Task 2), and a demand model with scenario-level evaluation (Task 3). The results describe **simulated sales**, not observed customers or food safety.
 
+See [CHANGELOG.md](CHANGELOG.md) for the full record of every change, with the problem, the evidence, the fix and how it was verified.
+
 The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer, and A5 exposes it with pricing and demand prediction through an independent FastAPI service. Week 2 B2 compares all five strategies on paired simulated listings. Week 2 B5 and the Week 1 simulation route were verified with 96 passing tests in a clean clone of commit `63d153c` under Python 3.12.10 and the `requirements-dev.txt` pins. [API-CONTRACT.md](API-CONTRACT.md) records the implemented HTTP fields and the backend publication responsibilities. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
 
 ## Repository layout
