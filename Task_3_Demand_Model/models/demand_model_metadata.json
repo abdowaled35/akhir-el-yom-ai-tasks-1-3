@@ -1,0 +1,140 @@
+{
+  "algorithm": "LinearRegression",
+  "baseline_comparison": {
+    "clipped": {
+      "mae": {
+        "absolute_improvement": 0.012418849555140277,
+        "improvement_percent": 1.1869937715817838
+      },
+      "rmse": {
+        "absolute_improvement": 0.009932343954612843,
+        "improvement_percent": 0.7329469282584228
+      }
+    },
+    "raw": {
+      "mae": {
+        "absolute_improvement": 0.010203604969792002,
+        "improvement_percent": 0.9671529729371193
+      },
+      "rmse": {
+        "absolute_improvement": 0.00818462234397943,
+        "improvement_percent": 0.6024638215898437
+      }
+    }
+  },
+  "code_file": "demand_model.py",
+  "code_sha256": "703554af37ab5a293867ac17b5e1fa20770c5971f3ffc752b15bef7654e88dfb",
+  "created_utc": "2026-12-03T00:24:49Z",
+  "dataset_filename": "synthetic_sales.csv",
+  "dataset_sha256": "c0e8c5cabf53576475d52d0042eee03a054d869aa7d9bed51cba727eea4c7577",
+  "dependency_versions": {
+    "joblib": "1.6.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "python": "3.12.10",
+    "scikit_learn": "1.9.1",
+    "scipy": "1.18.1"
+  },
+  "estimator_parameters": {
+    "copy_X": true,
+    "fit_intercept": true,
+    "n_jobs": null,
+    "positive": false,
+    "tol": 1e-06
+  },
+  "feature_names": [
+    "price",
+    "discount",
+    "category",
+    "stock",
+    "remaining_time",
+    "day",
+    "hour"
+  ],
+  "feature_units_and_conventions": {
+    "category": "bakery, meals, fruits or dairy",
+    "day": "UTC weekday, Monday=0",
+    "discount": "fraction from 0 to 1",
+    "hour": "UTC hour, 0 to 23",
+    "price": "EGP, nonnegative",
+    "remaining_time": "hours to expiry, nonnegative",
+    "stock": "opening units, nonnegative integer"
+  },
+  "final_heldout_metrics": {
+    "DummyRegressor": {
+      "clipped": {
+        "mae": 1.0462438685411939,
+        "rmse": 1.3551245761017627
+      },
+      "raw": {
+        "mae": 1.0550145897608074,
+        "rmse": 1.3585251181358915
+      }
+    },
+    "LinearRegression": {
+      "clipped": {
+        "mae": 1.0338250189860536,
+        "rmse": 1.34519223214715
+      },
+      "raw": {
+        "mae": 1.0448109847910154,
+        "rmse": 1.350340495791912
+      }
+    }
+  },
+  "learned_categories": [
+    "bakery",
+    "dairy",
+    "fruits",
+    "meals"
+  ],
+  "limitations": [
+    "Metrics measure unseen synthetic scenarios from the simulator, not real customer sales.",
+    "The observed improvement over the mean baseline is limited.",
+    "The model estimates a full 15-minute interval; shorter final intervals are not calibrated.",
+    "Merchant price limits and remaining_time <= total_time require backend listing context.",
+    "Valid inputs outside the training distribution may extrapolate unreliably."
+  ],
+  "metadata_schema_version": "1.0",
+  "model_artifact_filename": "demand_model.joblib",
+  "model_artifact_sha256": "f3405ffc9600493ce2b7dc6c08e3572a56eae693ffb4c12060d8972b300a4a18",
+  "prediction_clipping_policy": "min(stock, max(0, raw_prediction)); no integer rounding",
+  "prediction_interval_minutes": 15,
+  "project": "Akhir El-Yom (آخر اليوم)",
+  "random_state": 42,
+  "synthetic_data": true,
+  "target_column": "units_sold",
+  "test_size": 0.2,
+  "testing_observations": 3978,
+  "testing_scenario_membership_sha256": "8a6970953a81e77440bcb0c67c415b02dd69a6e74389bbb786b8f00283c83470",
+  "testing_scenarios": 48,
+  "training_cv_clipped_metrics": {
+    "models": {
+      "DummyRegressor": {
+        "mae": 0.9967352718694894,
+        "rmse": 1.2688526541226381
+      },
+      "LinearRegression": {
+        "mae": 0.9909066679442476,
+        "rmse": 1.2662515058313197
+      }
+    },
+    "source": "Previously verified Step 5 grouped CV on training scenarios; full-precision values"
+  },
+  "training_observations": 12819,
+  "training_scenario_membership_sha256": "19d343fab9893713c23ff249be4db40c60103c046569329480f9f8feeab24ca5",
+  "training_scenarios": 192,
+  "transformed_feature_count": 10,
+  "transformed_feature_names": [
+    "numeric__price",
+    "numeric__discount",
+    "numeric__stock",
+    "numeric__remaining_time",
+    "numeric__day",
+    "numeric__hour",
+    "categorical__category_bakery",
+    "categorical__category_dairy",
+    "categorical__category_fruits",
+    "categorical__category_meals"
+  ]
+}
