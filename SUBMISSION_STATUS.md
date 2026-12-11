@@ -11,7 +11,7 @@ This status refers to the code and artifacts in this repository. The sales data,
 - Week 2 B2 paired comparison: the four rule strategies and `ml_based` run on one seeded list of 240 synthetic scenarios, with shared customer draws, 15-minute repricing, merchant bounds and no-price-increase checks. The five-row results, scenario audit CSV, charts and 0–40% optimizer-penalty sweep are in `results/b2/`; the analysis is in `reports/Week_2_B2_Strategy_Comparison.md`.
 - Week 2 A5 independent FastAPI service: four documented routes, JSON-only production inference, explicit category mapping, availability and pricing-bounds responses, and TestClient coverage. The service does not connect to the backend database.
 - Week 1 Task 4 simulation route: `POST /pricing/simulate` wraps the existing 15-minute synthetic simulator with seeded adaptive listings, aggregate sales outcomes and an inspection preview.
-- Week 2 B5 automated coverage: 88 tests passed on a clean clone of commit `2a48180` under Python 3.12.10 with the `requirements-dev.txt` pins. The new simulation endpoint has separate HTTP tests; rerun the full suite after each change.
+- Week 2 B5 automated coverage and the Week 1 simulation endpoint: 96 tests passed on a clean clone of commit `63d153c` under Python 3.12.10 with the `requirements-dev.txt` pins, including the new HTTP route tests.
 - The three current case studies and their source-provenance tables are indexed in `reports/README.md`.
 
 ## Incomplete or outside this submission
