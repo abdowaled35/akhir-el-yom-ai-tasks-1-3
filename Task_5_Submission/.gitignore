@@ -1,9 +1,0 @@
-.venv/
-__pycache__/
-*.py[cod]
-.ipynb_checkpoints/
-tmp/
-output/
-.env
-.env.*
-*.log

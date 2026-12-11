@@ -11,6 +11,7 @@ __pycache__/
 htmlcov/
 tmp/
 output/
+Week_1_Local_Pack/
 .env
 .env.*
 !.env.example
