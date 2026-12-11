@@ -516,8 +516,9 @@ def simulate_strategy(
     *, historical_quotes: bool = False,
     price_strategy: Callable[[PricingSnapshot], float] | None = None,
     portable_model: dict | None = None,
+    pricing_total_time: float | None = None,
 ) -> list[dict]:
-    """Simulate one strategy from opening stock to sellout or expiry, using supplied profiles."""
+    """Simulate a selling window; optionally price against its original listing duration."""
     _validate_scenario_identity(scenario)
     allowed = B2_PRICING_STRATEGIES if price_strategy is not None else PRICING_STRATEGIES
     if not isinstance(strategy, str) or strategy not in allowed:
@@ -534,8 +535,11 @@ def simulate_strategy(
     interval_count = _listing_interval_count(scenario)
     stock = int(scenario.initial_stock)
     validation_strategy = "fixed" if strategy == "ml_based" else strategy
-    validate_inputs(**_pricing_inputs(scenario, validation_strategy, scenario.total_time, stock,
-                                      scenario.initial_demand))
+    pricing_duration = scenario.total_time if pricing_total_time is None else pricing_total_time
+    initial_inputs = _pricing_inputs(scenario, validation_strategy, scenario.total_time, stock,
+                                     scenario.initial_demand)
+    initial_inputs["total_time"] = pricing_duration
+    validate_inputs(**initial_inputs)
     if scenario.base_price > float_info.max:
         raise ValueError("base_price exceeds the finite float range.")
     _validate_demand_profile(scenario, demand_profile, interval_count)
@@ -565,6 +569,7 @@ def simulate_strategy(
                      "discount": float((base - price_amount) / base)}
         else:
             inputs = _pricing_inputs(scenario, strategy, interval.remaining_time, stock, interval.demand)
+            inputs["total_time"] = pricing_duration
             if historical_quotes:
                 quote = historical_simulation_quote(inputs)
             else:

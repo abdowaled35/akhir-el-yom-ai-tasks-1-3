@@ -2,7 +2,7 @@
 
 Akhir El-Yom helps merchants price surplus products before their listings expire. This repository contains the Python pricing engine (Task 1), a synthetic 15-minute sales simulator (Task 2), and a demand model with scenario-level evaluation (Task 3). The results describe **simulated sales**, not observed customers or food safety.
 
-The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer, and A5 exposes it with pricing and demand prediction through an independent FastAPI service. Week 2 B2 compares all five strategies on paired simulated listings; remaining B5 coverage is a separate review. [API-CONTRACT.md](API-CONTRACT.md) records the implemented HTTP fields and the backend publication responsibilities. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
+The Week 2 A1–A4 corrections are represented in the published pricing histories, simulator outputs, grouped model comparison and reports. Week 2 B1 has a Python price optimizer, and A5 exposes it with pricing and demand prediction through an independent FastAPI service. Week 2 B2 compares all five strategies on paired simulated listings. Week 2 B5 test coverage was verified with 88 passing tests in a clean clone of commit `2a48180` under Python 3.12.10 and the `requirements-dev.txt` pins; the additional Week 1 simulation route has its own tests. [API-CONTRACT.md](API-CONTRACT.md) records the implemented HTTP fields and the backend publication responsibilities. See [SUBMISSION_STATUS.md](SUBMISSION_STATUS.md) for completed and outstanding work.
 
 ## Repository layout
 
@@ -14,8 +14,8 @@ The Week 2 A1–A4 corrections are represented in the published pricing historie
 | `test_published_simulation.py` | Published-price and inventory checks |
 | `price_optimizer.py`, `test_price_optimizer.py` | Week 2 B1 price search, revenue/unsold-stock balance and tests |
 | `b2_comparison.py`, `b2_sensitivity.py`, related tests | Week 2 B2 paired five-strategy comparison, penalty sensitivity and regression checks |
-| `main.py`, `test_api.py`, `API-CONTRACT.md` | Four Week 2 A5 HTTP routes, TestClient checks and their contract |
-| `requirements.txt`, `requirements-dev.txt` | API-only runtime packages and full training/test packages |
+| `main.py`, `simulation_service.py`, `test_api.py`, `test_simulate_api.py`, `API-CONTRACT.md` | Four Week 2 A5 HTTP routes, the Week 1 simulation route, TestClient checks and their contract |
+| `requirements.txt`, `requirements-dev.txt` | API and synthetic-simulation runtime packages, plus full training/test packages |
 | `data/published/` | Current post-A1 synthetic datasets and provenance metadata |
 | `results/published/` | Current scenario/strategy CSVs and simulated charts |
 | `results/b2/` | Five-strategy simulated CSVs and revenue, sold, waste and discount charts |
@@ -52,7 +52,7 @@ For training and the full test suite, use Python 3.12.10 to load the committed J
 .\.venv\Scripts\python.exe -m unittest discover -v
 ```
 
-On macOS/Linux, use `python3.12 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`. `requirements.txt` contains only the FastAPI runtime packages; `requirements-dev.txt` adds TestClient's `httpx`, `pytest`, and the packages imported by simulation, training, charts and parity tests.
+On macOS/Linux, use `python3.12 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`. `requirements.txt` contains the FastAPI and synthetic-simulation runtime packages (`numpy` and Cairo timezone data); `requirements-dev.txt` adds TestClient's `httpx`, `pytest`, and the packages imported by training, charts and parity tests.
 
 If your Python 3.12 patch version differs from 3.12.10, use the portable JSON model for API inference or regenerate Joblib models using the training commands below. The dataset generator does not require saved Joblib files; the permanent JSON-vs-Joblib parity tests do.
 
@@ -139,4 +139,4 @@ The `2027` evaluation seed differs from the published training simulation's `42`
 
 The [reports index](reports/README.md) identifies the three current English PDFs, the exact six-column Task 2 comparison and the 16-row Task 3 model comparison. Every current table and chart is labelled simulated with its dataset version; the Task 3 tables and charts include the source SHA-256. The previous Task 2 PDF remains under `reports/historical/`, clearly excluded from the current submission.
 
-The implemented Week 2 routes are `GET /health`, `POST /pricing/calculate`, `POST /pricing/predict-demand`, and `POST /pricing/optimize`. Week 1's `/pricing/simulate` and the extra vision endpoint are not implemented. [API-CONTRACT.md](API-CONTRACT.md) documents units, category names, availability, errors, cap behavior and the temporary `demand_level` source. The backend still owns listing history and atomic publication during integration.
+The implemented Week 2 routes are `GET /health`, `POST /pricing/calculate`, `POST /pricing/predict-demand`, and `POST /pricing/optimize`. Week 1's `POST /pricing/simulate` is implemented as a reproducible synthetic experiment over 15-minute intervals; the extra vision endpoint is not implemented. [API-CONTRACT.md](API-CONTRACT.md) documents units, category names, the simulation request and response, availability, errors, cap behavior and the temporary `demand_level` source. The backend still owns listing history and atomic publication during integration.

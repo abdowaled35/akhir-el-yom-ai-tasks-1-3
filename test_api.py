@@ -156,9 +156,9 @@ class ApiTests(unittest.TestCase):
     def test_openapi_has_real_examples_for_each_request_and_response(self):
         document = self.client.get("/openapi.json")
         self.assertEqual(document.status_code, 200)
-        self.assertEqual(set(document.json()["paths"]), {
+        self.assertTrue({
             "/health", "/pricing/calculate", "/pricing/predict-demand", "/pricing/optimize"
-        })
+        }.issubset(document.json()["paths"]))
         schemas = document.json()["components"]["schemas"]
         for name in ("CalculateRequest", "CalculateResponse", "PredictRequest", "PredictResponse",
                      "OptimizeRequest", "OptimizeResponse", "CandidateResponse", "HealthResponse"):

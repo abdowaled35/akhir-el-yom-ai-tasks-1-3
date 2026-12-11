@@ -1,16 +1,18 @@
 # AI API contract — independent FastAPI service
 
 Run `python -m uvicorn main:app --host 127.0.0.1 --port 8001` after installing
-`requirements.txt`. Four Week 2 routes are implemented and documented at
-`/docs`; they use the portable JSON production model and no database or
-Joblib runtime. Backend integration remains separate work.
+`requirements.txt`. The four Week 2 routes and the Week 1 simulation route are
+documented at `/docs`. Prediction and optimization use the portable JSON
+production model; simulation uses the existing synthetic sales simulator.
+The service uses no database or Joblib runtime. Backend integration remains
+separate work.
 
 | Route | Project task | Current status |
 | --- | --- | --- |
 | `GET /health` | Week 1 Task 4 / Week 2 A5 | Implemented; confirms JSON model loaded |
 | `POST /pricing/calculate` | Week 1 Task 4 / Week 2 A5 | Implemented over `calculate_price()` |
 | `POST /pricing/predict-demand` | Week 1 Task 4 / Week 2 A5 | Implemented over portable JSON inference |
-| `POST /pricing/simulate` | Week 1 Task 4 | Dataset generator exists; HTTP request schema not yet agreed |
+| `POST /pricing/simulate` | Week 1 Task 4 | Implemented over the 15-minute synthetic sales simulator |
 | `POST /pricing/optimize` | Week 2 B1 / A5 | Implemented over `optimize_price()` |
 
 All time inputs in this API are **hours**, including `total_time` and
@@ -170,6 +172,85 @@ backend. Until that source is agreed, the backend integration example must send
 `"demand_level": "medium"` explicitly as a **temporary placeholder**, not a
 measured demand estimate. Missing `demand_level` returns HTTP `422` naming that
 field. Do not derive it from sales in the interval being predicted.
+
+## Week 1 synthetic simulation endpoint
+
+`POST /pricing/simulate` runs **rule-based adaptive pricing** through the existing
+15-minute sales simulator. It returns one outcome per simulated listing, not
+four copies of the same listing under different strategies. These are simulated
+outcomes, not predictions of observed customer behavior. This route does not
+read or publish a real listing, and it does not use the production demand model.
+
+| Request field | Meaning and validation |
+| --- | --- |
+| `category` | One of `bakery`, `dairy`, `fruits`, `meals`; unknown names return `422` with the accepted list. |
+| `base_price` | Finite EGP amount greater than zero; shared by all simulated listings. |
+| `stock` | Nonnegative integer opening quantity for each listing. |
+| `total_time_hours` | Finite original listing duration greater than zero; the pricing curve uses this original duration. |
+| `remaining_time_hours` | Finite current time to expiry, between zero and `total_time_hours`, at most 24 hours, on a 0.25-hour grid. This is the first listing's remaining window and the upper limit for the others. |
+| `day_of_week`, `hour` | UTC weekday (Monday=0 through Sunday=6) and UTC hour (0–23) for the synthetic start time. |
+| `demand_level` | Starting level (`low`, `medium`, `high`) for the first listing. Other listings include high and low starting levels. Demand can change in later intervals. |
+| `scenarios` | Number of simulated listings, default 100, allowed 1–500. |
+| `seed` | Integer random seed, default 42; repeated requests with the same inputs and seed return the same result. |
+
+The route starts at the requested current interval and uses
+`total_time_hours` when it calls the pricing engine, so the discount curve does
+not restart at zero elapsed time. The first listing uses exactly the supplied
+remaining time; later listings use seeded shorter windows between about half
+and all of that time. Each listing gets one of the simulator's synthetic
+customer price-sensitivity factors: 0.5, 1.0, or 1.5. The existing generator
+supplies synthetic merchant discount bounds. The UTC start is anchored to the
+simulator's reference Monday (2026-01-05) plus `day_of_week` and `hour`; the
+existing Cairo lunch, dinner and weekend multipliers affect arrivals. The
+24-hour and 500-listing caps are service runtime limits, not food-safety rules.
+If the supplied remaining window has only one 15-minute interval, expiry time
+cannot vary across listings. With fewer than three listings, not every demand
+level or sensitivity factor can be shown.
+
+`total_revenue`, `total_units_sold`, and `total_wasted` cover **all** listings.
+`scenario_preview` shows only the first 10; it is a complete breakdown when
+`scenarios <= 10`. `average_realized_discount` is the units-sold-weighted mean
+of the effective discounts, and `average_price` is total revenue divided by
+total units sold. Both averages are `null` if no units were sold. Per-scenario
+averages use the same rule. Waste is counted only at expiry; early sellout has
+zero waste. Every completed listing satisfies `units_sold + wasted = stock`.
+
+Example request:
+
+```json
+{
+  "category": "bakery", "base_price": 100, "stock": 20,
+  "total_time_hours": 10, "remaining_time_hours": 5,
+  "day_of_week": 2, "hour": 12, "demand_level": "medium",
+  "scenarios": 2, "seed": 42
+}
+```
+
+Example response from the seeded synthetic run:
+
+```json
+{
+  "available": true, "reason": null, "scenarios_run": 2,
+  "total_revenue": 2576.94, "total_units_sold": 40, "total_wasted": 0,
+  "average_realized_discount": 0.355765, "average_price": 64.4235,
+  "scenario_preview": [
+    {"scenario_id": "S00001", "initial_demand_level": "medium",
+     "remaining_time_hours": 5.0, "price_sensitivity": 0.5,
+     "revenue": 1342.4, "units_sold": 20, "wasted": 0,
+     "average_realized_discount": 0.3288, "average_price": 67.12},
+    {"scenario_id": "S00002", "initial_demand_level": "high",
+     "remaining_time_hours": 2.5, "price_sensitivity": 1.0,
+     "revenue": 1234.54, "units_sold": 20, "wasted": 0,
+     "average_realized_discount": 0.38273, "average_price": 61.727}
+  ]
+}
+```
+
+An expired listing (`remaining_time_hours: 0`) or zero stock returns HTTP `200`
+with `available: false`, `reason: "expired"` or `"out_of_stock"`,
+`scenarios_run: 0`, zero totals, `null` averages, and an empty preview. Expiry
+takes priority when both apply. Invalid values return HTTP `422` with a field
+name. No actual sale or inventory update occurs.
 
 ## B1 price optimizer endpoint
 

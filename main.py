@@ -9,11 +9,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from portable_demand import load_portable_model, predict_portable_demand
 from price_optimizer import optimize_price
-from pricing_engine import PricingBoundsNotApplicable, calculate_price
+from pricing_engine import PricingBoundsNotApplicable, calculate_price, get_unavailability_reason
+from simulation_service import run_sales_simulation
 
 
 ROOT = Path(__file__).resolve().parent
@@ -212,6 +213,89 @@ class HealthResponse(ApiModel):
     }]})
 
 
+class SimulateRequest(ApiModel):
+    """Current listing state and a bounded, reproducible synthetic experiment."""
+
+    category: str
+    base_price: int | float = Field(gt=0, allow_inf_nan=False)
+    stock: int = Field(ge=0)
+    total_time_hours: int | float = Field(gt=0, allow_inf_nan=False)
+    remaining_time_hours: int | float = Field(ge=0, le=24, allow_inf_nan=False)
+    day_of_week: int = Field(ge=0, le=6)
+    hour: int = Field(ge=0, le=23)
+    demand_level: Literal["low", "medium", "high"]
+    scenarios: int = Field(default=100, ge=1, le=500)
+    seed: int = 42
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        """Match the simulator's 15-minute grid and original listing duration."""
+        if self.remaining_time_hours > self.total_time_hours:
+            raise ValueError("remaining_time_hours must not exceed total_time_hours.")
+        if self.remaining_time_hours * 4 != int(self.remaining_time_hours * 4):
+            raise ValueError("remaining_time_hours must be a multiple of 0.25 hours.")
+        return self
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "category": "bakery", "base_price": 100, "stock": 20,
+        "total_time_hours": 10, "remaining_time_hours": 5,
+        "day_of_week": 2, "hour": 12, "demand_level": "medium",
+        "scenarios": 2, "seed": 42,
+    }]})
+
+
+class ScenarioPreview(ApiModel):
+    """One completed synthetic listing in the first-ten preview."""
+
+    scenario_id: str
+    initial_demand_level: Literal["low", "medium", "high"]
+    remaining_time_hours: float
+    price_sensitivity: float
+    revenue: float
+    units_sold: int
+    wasted: int
+    average_realized_discount: float | None
+    average_price: float | None
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "scenario_id": "S00001", "initial_demand_level": "medium",
+        "remaining_time_hours": 5.0, "price_sensitivity": 0.5,
+        "revenue": 1342.4, "units_sold": 20, "wasted": 0,
+        "average_realized_discount": 0.3288, "average_price": 67.12,
+    }]})
+
+
+class SimulateResponse(ApiModel):
+    """Synthetic aggregate outcomes and a bounded inspection preview."""
+
+    available: bool
+    reason: str | None
+    scenarios_run: int
+    total_revenue: float
+    total_units_sold: int
+    total_wasted: int
+    average_realized_discount: float | None
+    average_price: float | None
+    scenario_preview: list[ScenarioPreview]
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "available": True, "reason": None, "scenarios_run": 2,
+        "total_revenue": 2576.94, "total_units_sold": 40, "total_wasted": 0,
+        "average_realized_discount": 0.355765, "average_price": 64.4235,
+        "scenario_preview": [{
+            "scenario_id": "S00001", "initial_demand_level": "medium",
+            "remaining_time_hours": 5.0, "price_sensitivity": 0.5,
+            "revenue": 1342.4, "units_sold": 20, "wasted": 0,
+            "average_realized_discount": 0.3288, "average_price": 67.12,
+        }, {
+            "scenario_id": "S00002", "initial_demand_level": "high",
+            "remaining_time_hours": 2.5, "price_sensitivity": 1.0,
+            "revenue": 1234.54, "units_sold": 20, "wasted": 0,
+            "average_realized_discount": 0.38273, "average_price": 61.727,
+        }],
+    }]})
+
+
 def _model_path() -> Path:
     """Resolve an optional model path relative to this repository, not the caller's CWD."""
     configured = os.environ.get("AI_MODEL_JSON_PATH")
@@ -306,3 +390,21 @@ def optimize(payload: OptimizeRequest, request: Request):
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return {**result, "cap_applied": result["reason"] == "capped_by_last_published_price"}
+
+
+@app.post("/pricing/simulate", response_model=SimulateResponse)
+def simulate(payload: SimulateRequest):
+    """Run existing synthetic interval sales on seeded adaptive listings."""
+    category = _model_category(payload.category)
+    reason = get_unavailability_reason(payload.remaining_time_hours, payload.stock)
+    if reason is not None:
+        return {
+            "available": False, "reason": reason, "scenarios_run": 0,
+            "total_revenue": 0.0, "total_units_sold": 0, "total_wasted": 0,
+            "average_realized_discount": None, "average_price": None,
+            "scenario_preview": [],
+        }
+    try:
+        return run_sales_simulation(**{**payload.model_dump(), "category": category})
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
